@@ -10,6 +10,8 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import java.time.Instant
 import java.time.LocalDate
@@ -65,9 +67,23 @@ interface LogDao {
     fun recentWeights(upTo: LocalDate, limit: Int): Flow<List<WeightEntry>>
 }
 
+/**
+ * v1 → v2 (no schema change): food can no longer be logged without energy, so give old
+ * "ate a lot, idk" entries the "A lot" estimate (5,500 kJ) and mark them as guesses.
+ * The number is frozen here on purpose: migrations must not change when constants do.
+ */
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "UPDATE food_entries SET energyKj = 5500.0, isEstimate = 1, roughSize = COALESCE(roughSize, 'UNKNOWN') " +
+                "WHERE energyKj IS NULL",
+        )
+    }
+}
+
 @Database(
     entities = [FoodEntry::class, WeightEntry::class, WorkoutEntry::class],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -76,6 +92,8 @@ abstract class BtnDatabase : RoomDatabase() {
 
     companion object {
         fun create(context: Context): BtnDatabase =
-            Room.databaseBuilder(context, BtnDatabase::class.java, "better-than-nothing.db").build()
+            Room.databaseBuilder(context, BtnDatabase::class.java, "better-than-nothing.db")
+                .addMigrations(MIGRATION_1_2)
+                .build()
     }
 }

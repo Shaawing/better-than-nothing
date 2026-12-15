@@ -1,6 +1,21 @@
 package com.shaawing.betterthannothing.ui.history
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import com.shaawing.betterthannothing.data.LogKind
+import java.time.LocalDate
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,7 +51,6 @@ import com.shaawing.betterthannothing.data.HistoryDay
 import com.shaawing.betterthannothing.data.LogEntry
 import com.shaawing.betterthannothing.data.TrophyMetal
 import com.shaawing.betterthannothing.ui.HistoryUiState
-import com.shaawing.betterthannothing.ui.components.DashedHintCard
 import com.shaawing.betterthannothing.ui.components.DinerCard
 import com.shaawing.betterthannothing.ui.components.DinerLabel
 import com.shaawing.betterthannothing.ui.components.KindSticker
@@ -56,6 +70,8 @@ fun HistoryScreen(
     state: HistoryUiState,
     onEdit: (LogEntry) -> Unit,
     onDelete: (LogEntry) -> Unit,
+    /** Log something against a date (backfill), from the day's + button. */
+    onAdd: (LocalDate, LogKind) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = Diner.colors
@@ -69,19 +85,15 @@ fun HistoryScreen(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 DinerLabel("Last ${com.shaawing.betterthannothing.ui.HistoryViewModel.DAYS} days")
                 Text("History", style = t.screenTitle, color = c.ink)
-                Text("Misclick? Tap an entry to fix it, or swipe it left to delete.", style = t.bodySmall, color = c.textBodyMuted)
-            }
-        }
-        if (state.days.isEmpty()) {
-            item(key = "empty") {
-                DashedHintCard(
-                    "Nothing logged yet. History is sitting here patiently, like a dog at the door.",
-                    Modifier.fillMaxWidth(),
+                Text(
+                    "Misclick? Tap an entry to fix it, or swipe it left to delete. Forgot something? Tap + on any day.",
+                    style = t.bodySmall,
+                    color = c.textBodyMuted,
                 )
             }
         }
         items(state.days, key = { it.date.toEpochDay() }) { day ->
-            DaySection(day, state, onEdit, onDelete)
+            DaySection(day, state, onEdit, onDelete, onAdd)
         }
     }
 }
@@ -92,20 +104,37 @@ private fun DaySection(
     state: HistoryUiState,
     onEdit: (LogEntry) -> Unit,
     onDelete: (LogEntry) -> Unit,
+    onAdd: (LocalDate, LogKind) -> Unit,
 ) {
     val c = Diner.colors
     val t = Diner.type
+    val isToday = day.date == state.today
+    val dayName = formatHistoryDay(day.date, state.today)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            LoggedTrophy(TrophyStyle.Earned, day.kinds, trophySize = 28.dp, stickerSize = 12.dp)
+            val empty = day.entries.isEmpty()
+            LoggedTrophy(
+                style = when {
+                    !empty -> TrophyStyle.Earned
+                    isToday -> TrophyStyle.Pending
+                    else -> TrophyStyle.Missed
+                },
+                kinds = day.kinds,
+                trophySize = 28.dp,
+                stickerSize = 12.dp,
+            )
             Column(Modifier.weight(1f)) {
-                Text(formatHistoryDay(day.date, state.today), style = t.cardTitle, color = c.ink)
+                Text(dayName, style = t.cardTitle, color = c.ink)
                 Text(
-                    "${day.entries.size} ${if (day.entries.size == 1) "log" else "logs"} · ${TrophyMetal.of(day.kinds)?.label} trophy",
+                    when {
+                        !empty -> "${day.entries.size} ${if (day.entries.size == 1) "log" else "logs"} · ${TrophyMetal.of(day.kinds)?.label} trophy"
+                        isToday -> "Nothing yet · trophy up for grabs"
+                        else -> "Nothing logged · missed trophy"
+                    },
                     style = t.caption,
                     color = c.textMuted,
                 )
@@ -113,7 +142,9 @@ private fun DaySection(
             day.energyKj?.let {
                 Text("${formatEnergy(it, state.units.energy)} ${state.units.energy.symbol}", style = t.bodyStrong, color = c.ink)
             }
+            AddToDayButton(dayName) { kind -> onAdd(day.date, kind) }
         }
+        if (day.entries.isEmpty()) return@Column
         DinerCard(
             Modifier.fillMaxWidth(),
             radius = DinerDimens.smallCardRadius,
@@ -197,6 +228,50 @@ private fun EntryRow(entry: LogEntry, units: UnitPreferences, onClick: () -> Uni
             Text(detail, style = t.bodySmall, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(formatTime(entry.loggedAt), style = t.caption, color = c.textMuted)
+    }
+}
+
+/** "+" on a day header: pick what to log against that date. */
+@Composable
+private fun AddToDayButton(dayName: String, onPick: (LogKind) -> Unit) {
+    val c = Diner.colors
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(
+            onClick = { open = true },
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(c.surface)
+                .border(DinerDimens.outline, c.ink, CircleShape)
+                .semantics { contentDescription = "Log something for $dayName" },
+        ) {
+            Text("+", style = Diner.type.sectionTitle, color = c.ink)
+        }
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            containerColor = c.surface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(DinerDimens.outline, c.ink),
+        ) {
+            Text(
+                "LOG FOR ${dayName.uppercase()}",
+                style = Diner.type.label,
+                color = c.textMuted,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            LogKind.entries.forEach { kind ->
+                DropdownMenuItem(
+                    text = { Text(kind.label, style = Diner.type.bodyStrong, color = c.ink) },
+                    leadingIcon = { KindSticker(kind, 28.dp) },
+                    onClick = {
+                        open = false
+                        onPick(kind)
+                    },
+                )
+            }
+        }
     }
 }
 

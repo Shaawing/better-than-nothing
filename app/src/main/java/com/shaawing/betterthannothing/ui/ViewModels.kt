@@ -151,12 +151,24 @@ class HistoryViewModel(private val logs: LogRepository, settings: SettingsReposi
     val state: StateFlow<HistoryUiState?> =
         combine(
             currentDateFlow().flatMapLatest { today ->
-                logs.observeWindow(today.minusDays(DAYS - 1L), today).map { today to buildHistory(it) }
+                logs.observeWindow(today.minusDays(DAYS - 1L), today).map { today to buildHistory(it, today) }
             },
             settings.settings,
             logs.observeRecentWorkoutNames(),
         ) { (today, days), s, recent -> HistoryUiState(days, today, s.units, recent) }
             .stateIn(viewModelScope, WhileVisible, null)
+
+    /** Backfill: log against [day]; [onLogged] gets the kind and id (for the Undo). */
+    fun logFood(day: LocalDate, energyKj: Double?, rough: RoughSize?, meal: MealSlot, note: String?, onLogged: (LogKind, Long) -> Unit) =
+        viewModelScope.launch { onLogged(LogKind.Food, logs.logFood(energyKj, rough, meal, note, day)) }
+
+    fun logWeight(day: LocalDate, kg: Double, onLogged: (LogKind, Long) -> Unit) =
+        viewModelScope.launch { onLogged(LogKind.Weight, logs.logWeight(kg, day)) }
+
+    fun logWorkout(day: LocalDate, name: String, minutes: Int?, onLogged: (LogKind, Long) -> Unit) =
+        viewModelScope.launch { onLogged(LogKind.Workout, logs.logWorkout(name, minutes, day = day)) }
+
+    fun undoLog(kind: LogKind, id: Long) = viewModelScope.launch { logs.delete(kind, id) }
 
     fun delete(entry: LogEntry) = viewModelScope.launch { logs.delete(entry) }
     fun restore(entry: LogEntry) = viewModelScope.launch { logs.restore(entry) }
@@ -167,7 +179,7 @@ class HistoryViewModel(private val logs: LogRepository, settings: SettingsReposi
                 LogEntry.Food(
                     original.copy(
                         energyKj = energyKj ?: rough?.estimateKj,
-                        isEstimate = energyKj == null && rough?.estimateKj != null,
+                        isEstimate = energyKj == null && rough != null,
                         roughSize = if (energyKj != null) null else rough,
                         meal = meal,
                         note = note?.takeIf { it.isNotBlank() },

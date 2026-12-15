@@ -196,12 +196,14 @@ class SummariesTest {
             weights = listOf(weight(today, 80.0, hour = 7)),
             workouts = listOf(WorkoutEntry(day = today, loggedAt = at(today, 18), name = "Run")),
         )
-        val days = buildHistory(window)
-        assertEquals(listOf(today, today.minusDays(2)), days.map { it.date })
+        val days = buildHistory(window, today)
+        // Every day back to at least a week, empty ones included so they can be backfilled.
+        assertEquals((0L..6L).map { today.minusDays(it) }, days.map { it.date })
         assertEquals(listOf(LogKind.Workout, LogKind.Food, LogKind.Weight), days.first().entries.map { it.kind }) // newest first
         assertEquals(1_000.0, days.first().energyKj!!, 0.0)
-        assertNull(days.last().energyKj) // only an "idk" entry that day
-        assertEquals(setOf(LogKind.Food), days.last().kinds)
+        assertTrue(days[1].entries.isEmpty())
+        assertNull(days[2].energyKj) // only an "idk" entry that day
+        assertEquals(setOf(LogKind.Food), days[2].kinds)
     }
 
     @Test

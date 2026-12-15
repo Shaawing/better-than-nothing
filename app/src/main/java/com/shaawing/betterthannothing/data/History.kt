@@ -53,12 +53,18 @@ data class HistoryDay(
             ?.sum()
 }
 
-/** Days with any entry, newest day first, entries newest first. */
-fun buildHistory(window: LogWindow): List<HistoryDay> {
+/**
+ * Every day from [today] back to the earliest entry in the window (and at least [minDays] days),
+ * newest first, with entries newest first. Empty days are included so they can be backfilled.
+ */
+fun buildHistory(window: LogWindow, today: LocalDate = window.to, minDays: Int = 7): List<HistoryDay> {
     val all: List<LogEntry> =
         window.food.map(LogEntry::Food) + window.weights.map(LogEntry::Weight) + window.workouts.map(LogEntry::Workout)
-    return all
-        .groupBy { it.day }
-        .map { (day, entries) -> HistoryDay(day, entries.sortedByDescending { it.loggedAt }) }
-        .sortedByDescending { it.date }
+    val byDay = all.groupBy { it.day }
+    val earliest = listOfNotNull(byDay.keys.minOrNull(), today.minusDays(minDays - 1L)).min()
+        .coerceAtLeast(window.from)
+    return generateSequence(today) { it.minusDays(1) }
+        .takeWhile { !it.isBefore(earliest) }
+        .map { day -> HistoryDay(day, byDay[day].orEmpty().sortedByDescending { it.loggedAt }) }
+        .toList()
 }

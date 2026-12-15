@@ -46,6 +46,10 @@ android {
     buildFeatures {
         compose = true
     }
+    sourceSets {
+        // Exported Room schemas, so on-device tests can build old versions and test migrations.
+        getByName("androidTest").assets.srcDir("$projectDir/schemas")
+    }
 }
 
 room {
@@ -77,4 +81,5 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.kotlinx.coroutines.test)
+    androidTestImplementation(libs.androidx.room.testing)
 }

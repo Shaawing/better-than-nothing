@@ -93,6 +93,8 @@ fun QuickLogSheet(
     editing: LogEntry? = null,
     /** Shown as "Delete this entry" when editing. */
     onDelete: (() -> Unit)? = null,
+    /** Backfilling from History: shown under the title, e.g. "For Mon 14 Dec". */
+    forDateLabel: String? = null,
 ) {
     val c = Diner.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -129,6 +131,17 @@ fun QuickLogSheet(
                 .padding(top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            if (forDateLabel != null) {
+                Box(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(c.mustard)
+                        .border(DinerDimens.outline, c.ink, CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    Text("For $forDateLabel", style = Diner.type.captionStrong, color = c.onAccent)
+                }
+            }
             when (kind) {
                 LogKind.Food -> FoodContent(units, (editing as? LogEntry.Food)?.entry) { kj, rough, meal, note ->
                     done { actions.logFood(kj, rough, meal, note) }
@@ -204,19 +217,20 @@ private fun FoodContent(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 pair.forEach { size ->
                     val estimate = size.estimateKj
+                    val lazyOption = size == RoughSize.UNKNOWN // highlighted: the no-effort choice
                     ShadowButton(
                         onClick = { onLog(null, size, meal, note) },
-                        container = if (estimate == null) c.mustard else c.surface,
-                        contentColor = if (estimate == null) c.onAccent else c.ink,
+                        container = if (lazyOption) c.mustard else c.surface,
+                        contentColor = if (lazyOption) c.onAccent else c.ink,
                         modifier = Modifier.weight(1f).height(64.dp + DinerDimens.buttonShadow),
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            val ink = if (estimate == null) c.onAccent else c.ink
+                            val ink = if (lazyOption) c.onAccent else c.ink
                             Text(size.label, style = t.bodyStrong, color = ink)
                             Text(
-                                if (estimate != null) "~${formatEnergy(estimate, energyUnit)} ${energyUnit.symbol}" else "still counts",
+                                "~${formatEnergy(estimate, energyUnit)} ${energyUnit.symbol}",
                                 style = t.caption,
-                                color = if (estimate == null) c.onAccent else c.textBodyMuted,
+                                color = if (lazyOption) c.onAccent else c.textBodyMuted,
                             )
                         }
                     }

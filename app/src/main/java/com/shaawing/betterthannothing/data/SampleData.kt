@@ -2,6 +2,7 @@ package com.shaawing.betterthannothing.data
 
 import com.shaawing.betterthannothing.data.db.FoodEntry
 import com.shaawing.betterthannothing.data.db.MealSlot
+import com.shaawing.betterthannothing.data.db.RoughSize
 import com.shaawing.betterthannothing.data.db.WeightEntry
 import com.shaawing.betterthannothing.data.db.WorkoutEntry
 import com.shaawing.betterthannothing.data.settings.DEFAULT_ENERGY_TARGET_KJ
@@ -63,7 +64,14 @@ object SampleData {
                 food += FoodEntry(day = day, loggedAt = at(12, 30), meal = MealSlot.LUNCH, energyKj = 2_900.0)
                 if (i == 5) {
                     // A rough guess, to show it still counts.
-                    food += FoodEntry(day = day, loggedAt = at(19), meal = MealSlot.DINNER, energyKj = null, note = "Ate a lot, idk")
+                    food += FoodEntry(
+                        day = day,
+                        loggedAt = at(19),
+                        meal = MealSlot.DINNER,
+                        energyKj = RoughSize.UNKNOWN.estimateKj,
+                        isEstimate = true,
+                        roughSize = RoughSize.UNKNOWN,
+                    )
                 } else {
                     food += FoodEntry(day = day, loggedAt = at(19), meal = MealSlot.DINNER, energyKj = 3_400.0 - wobble)
                 }

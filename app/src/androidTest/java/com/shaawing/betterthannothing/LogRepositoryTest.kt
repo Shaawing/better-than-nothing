@@ -62,7 +62,7 @@ class LogRepositoryTest {
     }
 
     @Test
-    fun roughGuessesStoreAnEstimateOrNothing() = runTest {
+    fun everyRoughGuessStoresAnEstimate() = runTest {
         val repo = repoAt(hour = 19)
         repo.logFood(energyKj = null, roughSize = RoughSize.MEAL)
         repo.logFood(energyKj = null, roughSize = RoughSize.UNKNOWN)
@@ -71,7 +71,8 @@ class LogRepositoryTest {
         assertEquals(2_500.0, food[0].energyKj!!, 0.0)
         assertTrue(food[0].isEstimate)
         assertEquals(MealSlot.DINNER, food[0].meal)
-        assertNull(food[1].energyKj)
+        assertEquals(5_500.0, food[1].energyKj!!, 0.0) // "A lot, idk" still counts toward energy
+        assertTrue(food[1].isEstimate)
     }
 
     @Test
@@ -101,6 +102,23 @@ class LogRepositoryTest {
         assertTrue(repo.observeToday(today).first().food.isEmpty())
         repo.restore(LogEntry.Food(edited))
         assertEquals(edited, repo.observeToday(today).first().food.single()) // same id, same everything
+    }
+
+    @Test
+    fun backfilledEntriesLandOnTheirDayAtASensibleTime() = runTest {
+        val repo = repoAt(hour = 20)
+        val past = today.minusDays(3)
+        repo.logFood(energyKj = 2_000.0, meal = MealSlot.LUNCH, day = past)
+        repo.logWeight(81.0, day = past)
+        repo.logWorkout("Run", day = today) // today still means "now"
+
+        val food = repo.observeToday(past).first().food.single()
+        assertEquals(past, food.day)
+        assertEquals(java.time.LocalTime.of(12, 30), food.loggedAt.atZone(zone).toLocalTime())
+        val weight = repo.observeWindow(past, past).first().weights.single()
+        assertEquals(java.time.LocalTime.of(7, 30), weight.loggedAt.atZone(zone).toLocalTime())
+        val run = repo.observeToday(today).first().workouts.single()
+        assertEquals(java.time.LocalTime.of(20, 0), run.loggedAt.atZone(zone).toLocalTime())
     }
 
     @Test

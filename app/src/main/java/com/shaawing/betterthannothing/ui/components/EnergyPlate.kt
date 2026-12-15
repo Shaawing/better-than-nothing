@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.shaawing.betterthannothing.ui.theme.Diner
 
 /**
@@ -59,7 +60,9 @@ fun EnergyPlate(
             }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(consumed, style = Diner.type.hero, color = c.ink)
+            // Five digits plus a comma ("13,500") needs a smaller size to stay inside the ring.
+            val style = if (consumed.length > 5) Diner.type.number.copy(fontSize = 21.sp, lineHeight = 26.sp) else Diner.type.hero
+            Text(consumed, style = style, color = c.ink)
             Text(target, style = Diner.type.caption, color = c.textMuted)
         }
     }

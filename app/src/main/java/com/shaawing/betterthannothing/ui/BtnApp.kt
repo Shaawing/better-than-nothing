@@ -39,6 +39,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableIntStateOf
 import com.shaawing.betterthannothing.data.LogEntry
+import com.shaawing.betterthannothing.units.formatHistoryDay
+import java.time.LocalDate
 import com.shaawing.betterthannothing.data.LogKind
 import com.shaawing.betterthannothing.ui.theme.AppTheme
 import com.shaawing.betterthannothing.ui.theme.BetterThanNothingTheme
@@ -233,6 +235,7 @@ fun BtnApp() {
                     val vm: HistoryViewModel = viewModel(factory = HistoryViewModel.Factory)
                     val state by vm.state.collectAsStateWithLifecycle()
                     var editing by remember { mutableStateOf<LogEntry?>(null) }
+                    var adding by remember { mutableStateOf<Pair<LocalDate, LogKind>?>(null) }
 
                     fun deleteWithUndo(entry: LogEntry) {
                         vm.delete(entry)
@@ -248,7 +251,42 @@ fun BtnApp() {
                     }
 
                     state?.let { s ->
-                        HistoryScreen(s, onEdit = { editing = it }, onDelete = ::deleteWithUndo)
+                        HistoryScreen(
+                            s,
+                            onEdit = { editing = it },
+                            onDelete = ::deleteWithUndo,
+                            onAdd = { date, kind -> adding = date to kind },
+                        )
+                        adding?.let { (date, kind) ->
+                            val dayName = formatHistoryDay(date, s.today)
+                            // "…logged for today/yesterday." or "…logged for Mon 14 Dec."
+                            val forText = if (date >= s.today.minusDays(1)) dayName.lowercase() else dayName
+                            val loggedFor: (LogKind, Long) -> Unit = { k, id ->
+                                snackbar.currentSnackbarData?.dismiss()
+                                scope.launch {
+                                    val result = snackbar.showSnackbar(
+                                        "${k.label} logged for $forText.",
+                                        actionLabel = "Undo",
+                                        duration = SnackbarDuration.Short,
+                                    )
+                                    if (result == SnackbarResult.ActionPerformed) vm.undoLog(k, id)
+                                }
+                            }
+                            QuickLogSheet(
+                                kind = kind,
+                                units = s.units,
+                                lastWeightKg = s.days.asSequence().flatMap { it.entries }
+                                    .filterIsInstance<LogEntry.Weight>().firstOrNull()?.entry?.weightKg,
+                                recentWorkoutNames = s.recentWorkoutNames,
+                                forDateLabel = dayName,
+                                actions = QuickLogActions(
+                                    logFood = { kj, rough, meal, note -> vm.logFood(date, kj, rough, meal, note, loggedFor) },
+                                    logWeight = { kg -> vm.logWeight(date, kg, loggedFor) },
+                                    logWorkout = { name, minutes -> vm.logWorkout(date, name, minutes, loggedFor) },
+                                ),
+                                onDismiss = { adding = null },
+                            )
+                        }
                         editing?.let { entry ->
                             QuickLogSheet(
                                 kind = entry.kind,

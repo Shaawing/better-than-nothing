@@ -14,11 +14,11 @@ import java.time.LocalTime
  * Room stores enums by name, so never rename an enum constant without a migration.
  */
 
-enum class MealSlot(val label: String) {
-    BREKKIE("Brekkie"),
-    LUNCH("Lunch"),
-    DINNER("Dinner"),
-    SNACKS("Snacks");
+enum class MealSlot(val label: String, /** Used as the time when backfilling a past day. */ val typicalTime: LocalTime) {
+    BREKKIE("Brekkie", LocalTime.of(8, 0)),
+    LUNCH("Lunch", LocalTime.of(12, 30)),
+    DINNER("Dinner", LocalTime.of(18, 30)),
+    SNACKS("Snacks", LocalTime.of(15, 0));
 
     companion object {
         /** Best guess from the time of day, so the user never has to pick. */
@@ -32,11 +32,16 @@ enum class MealSlot(val label: String) {
 }
 
 /** Rough-guess food sizes. Estimates are deliberately round numbers. */
-enum class RoughSize(val label: String, val estimateKj: Double?) {
-    SNACK("Small snack", 600.0),
-    MEAL("Meal", 2_500.0),
-    BIG("Big feed", 4_000.0),
-    UNKNOWN("Ate a lot, idk", null),
+/**
+ * Rough-guess food sizes. Every guess has an estimate, so no food entry is ever missing
+ * from the energy totals. Estimates are deliberately round numbers. Stored by name: labels
+ * and numbers can change, constant names can't (UNKNOWN is the "A lot, idk" option).
+ */
+enum class RoughSize(val label: String, val estimateKj: Double) {
+    SNACK("Small", 600.0),
+    MEAL("Medium", 2_500.0),
+    BIG("Large", 4_000.0),
+    UNKNOWN("A lot, idk", 5_500.0),
 }
 
 @Entity(tableName = "food_entries", indices = [Index("day")])

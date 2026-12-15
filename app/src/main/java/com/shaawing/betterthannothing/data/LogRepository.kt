@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 
 /** Everything logged between two days (inclusive). */
 data class LogWindow(
@@ -64,38 +65,50 @@ class LogRepository(
 
     // --- Logging (used by the quick-log flows) ---
 
+    /**
+     * When an entry happened. Today (or no [day]) = right now. A past day (backfilling from
+     * History) = that day at [usualTime], so it sorts sensibly among the day's entries.
+     */
+    private fun stamp(day: LocalDate?, usualTime: LocalTime): Pair<LocalDate, Instant> {
+        val now = Instant.now(clock)
+        val today = now.atZone(clock.zone).toLocalDate()
+        if (day == null || !day.isBefore(today)) return today to now
+        return day to day.atTime(usualTime).atZone(clock.zone).toInstant()
+    }
+
     suspend fun logFood(
         energyKj: Double?,
         roughSize: RoughSize? = null,
         meal: MealSlot? = null,
         note: String? = null,
+        day: LocalDate? = null,
     ): Long {
-        val now = Instant.now(clock)
-        val local = now.atZone(clock.zone)
+        val slot = meal ?: MealSlot.forTime(Instant.now(clock).atZone(clock.zone).toLocalTime())
+        val (onDay, at) = stamp(day, slot.typicalTime)
         return dao.insertFood(
             FoodEntry(
-                day = local.toLocalDate(),
-                loggedAt = now,
-                meal = meal ?: MealSlot.forTime(local.toLocalTime()),
+                day = onDay,
+                loggedAt = at,
+                meal = slot,
                 energyKj = energyKj ?: roughSize?.estimateKj,
-                isEstimate = energyKj == null && roughSize?.estimateKj != null,
+                isEstimate = energyKj == null && roughSize != null,
                 roughSize = roughSize,
                 note = note?.takeIf { it.isNotBlank() },
             ),
         )
     }
 
-    suspend fun logWeight(weightKg: Double): Long {
-        val now = Instant.now(clock)
-        return dao.insertWeight(WeightEntry(day = now.atZone(clock.zone).toLocalDate(), loggedAt = now, weightKg = weightKg))
+    suspend fun logWeight(weightKg: Double, day: LocalDate? = null): Long {
+        val (onDay, at) = stamp(day, LocalTime.of(7, 30))
+        return dao.insertWeight(WeightEntry(day = onDay, loggedAt = at, weightKg = weightKg))
     }
 
-    suspend fun logWorkout(name: String, durationMinutes: Int? = null, note: String? = null): Long {
-        val now = Instant.now(clock)
+    suspend fun logWorkout(name: String, durationMinutes: Int? = null, note: String? = null, day: LocalDate? = null): Long {
+        val (onDay, at) = stamp(day, LocalTime.of(17, 30))
         return dao.insertWorkout(
             WorkoutEntry(
-                day = now.atZone(clock.zone).toLocalDate(),
-                loggedAt = now,
+                day = onDay,
+                loggedAt = at,
                 name = name.trim(),
                 durationMinutes = durationMinutes,
                 note = note?.takeIf { it.isNotBlank() },
