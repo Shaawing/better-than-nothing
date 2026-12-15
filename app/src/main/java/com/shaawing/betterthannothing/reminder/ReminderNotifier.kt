@@ -24,6 +24,9 @@ private const val NOTIFICATION_ID = 1
 /** Builds and posts the gentle reminder notification. */
 object ReminderNotifier {
 
+    /** Clears the reminder (its action buttons, unlike a tap on the body, don't auto-cancel it). */
+    fun dismiss(context: Context) = NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
+
     fun show(context: Context, date: LocalDate, streak: Int) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

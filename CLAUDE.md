@@ -9,8 +9,7 @@ A personal Android fitness tracker for logging energy intake, body weight and wo
 ### Where the code is
 
 - Branch `feature/quick-log`, with everything committed. Commits so far: `eabaecb` scaffold → `ea03155` Room/DataStore → `61c4929` quick logging, rewards, streaks, themes, editable history → "Add History backfill, always-estimated food energy and DB v2" (History's + per day, rough sizes all store energy, migration v1→v2 with `MigrationTest`, plate number fix, this status section). Run `git log` to confirm.
-- **Uncommitted on `feature/quick-log` (15 Dec 2026):** rough-guess examples, recent meals, edit date/time, History-today celebration, home-screen widget, gentle reminder and the debug-only Developer card. Built by three parallel Sonnet workers in worktrees, then merged and reviewed. The user hasn't asked for a commit yet.
-- **Nothing has been pushed.** `main` on GitHub only has the LICENSE. The user hasn't yet decided whether to merge into `main` and push. Ask; a fast-forward of `main` was suggested.
+- **15 Dec 2026:** rough-guess examples, recent meals, edit date/time, History-today celebration, home-screen widget, gentle reminder and the debug-only Developer card (built by three parallel Sonnet workers in worktrees, merged and reviewed), all verified on the S10+. `feature/quick-log` is **pushed** to GitHub; `main` still only has the LICENSE (merging it is the user's call).
 - Tests: 46 JVM (`testDebugUnitTest`) and 9 on-device (`connectedDebugAndroidTest`), all passing.
 - The latest release build is installed on the user's S10+. Its data is sample data plus the user's own test logs, so it isn't precious, but **don't delete it without asking**. The theme is Diner. The first-launch theme picker was already used during testing, so clearing app data is the only way to see it again.
 
@@ -33,7 +32,7 @@ A personal Android fitness tracker for logging energy intake, body weight and wo
 
 Roughly in priority order. Confirm with the user before starting.
 
-- **Commit / merge / push**: see above.
+- **Merge into `main`**: `feature/quick-log` is pushed, `main` isn't updated. Ask; a fast-forward was suggested.
 - **Backup and export.** All data lives only on the phone, so losing the phone means losing the data. Plan: export/import a JSON or CSV file via the Android share sheet or the Storage Access Framework (e.g. to Drive or Dropbox). This was step 6 of the original roadmap and is the most important gap.
 - **Refine the log categories.** The user said "we can refine the log categories later" (food/weight/workout options, rough-size values, workout detail).
 - Pending small decisions the user hasn't answered:
@@ -41,7 +40,6 @@ Roughly in priority order. Confirm with the user before starting.
   - Should the 3–6 day (Flame) streak half of the TODAY badge get its own colour, given it's mustard like the left half?
 - Known gaps:
   - Height and distance unit settings exist but nothing uses them yet.
-  - Not yet verified on device (phone disconnected mid-test): History + celebration for an empty today, and the reminder notification's look/actions (debug build › Developer › "Send a test reminder now").
   - The widget's midnight-refresh alarm is lost after a force-stop until the next 30-minute `onUpdate`.
 - Later ideas from the roadmap: a Baseline Profile for startup speed, and updating the toolchain (AGP 8.7.2, Kotlin 2.1.0 and the Compose BOM from 2024.12 were chosen because they were cached locally).
 

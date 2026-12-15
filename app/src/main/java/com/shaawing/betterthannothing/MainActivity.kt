@@ -8,6 +8,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.shaawing.betterthannothing.data.LogKind
+import com.shaawing.betterthannothing.reminder.ReminderNotifier
 import com.shaawing.betterthannothing.ui.BtnRoot
 import com.shaawing.betterthannothing.widget.QuickLogIntent
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,5 +39,6 @@ class MainActivity : ComponentActivity() {
         val kind = QuickLogIntent.parse(intent) ?: return
         intent?.removeExtra(QuickLogIntent.EXTRA_KIND) // consumed
         quickLogRequest.value = kind
+        ReminderNotifier.dismiss(this) // came from the reminder's Food/Weight/Workout action (or the widget)
     }
 }

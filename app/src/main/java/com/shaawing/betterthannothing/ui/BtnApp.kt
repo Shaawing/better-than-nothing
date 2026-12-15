@@ -139,7 +139,11 @@ fun BtnApp(quickLogRequest: MutableStateFlow<LogKind?> = MutableStateFlow(null))
     // A widget/notification asked for a quick-log sheet: get to Today; its route then opens the sheet.
     val quickLogPending by quickLogRequest.collectAsStateWithLifecycle()
     LaunchedEffect(quickLogPending, route) {
-        if (quickLogPending != null && route != null && route != TopDestination.Today.route) selectTab(TopDestination.Today)
+        if (quickLogPending == null || route == null || route == TopDestination.Today.route) return@LaunchedEffect
+        // Settings sits on top of Today, so just close it. (selectTab from Settings would save
+        // Settings into Today's saved state and then restore it straight back.)
+        if (route == SETTINGS_ROUTE) nav.popBackStack(TopDestination.Today.route, inclusive = false)
+        else selectTab(TopDestination.Today)
     }
 
     var celebration by remember { mutableStateOf<Celebration?>(null) }
