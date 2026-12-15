@@ -62,6 +62,10 @@ interface LogDao {
     @Query("SELECT name FROM workout_entries GROUP BY name ORDER BY MAX(loggedAt) DESC LIMIT :limit")
     fun recentWorkoutNames(limit: Int): Flow<List<String>>
 
+    /** Newest food entries that have a note (the caller de-duplicates them into recent meals). */
+    @Query("SELECT * FROM food_entries WHERE note IS NOT NULL AND TRIM(note) != '' ORDER BY loggedAt DESC LIMIT :limit")
+    fun recentFoodWithNotes(limit: Int): Flow<List<FoodEntry>>
+
     /** Newest first, regardless of how long ago (the latest weigh-in may be weeks old). */
     @Query("SELECT * FROM weight_entries WHERE day <= :upTo ORDER BY day DESC, loggedAt DESC LIMIT :limit")
     fun recentWeights(upTo: LocalDate, limit: Int): Flow<List<WeightEntry>>

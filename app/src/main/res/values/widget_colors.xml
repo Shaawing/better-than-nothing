@@ -1,0 +1,10 @@
+<resources>
+    <!-- Diner defaults for the home-screen widget; the provider re-tints them per theme on API 31+. -->
+    <color name="widget_ink">#FF2B1D14</color>
+    <color name="widget_surface">#FFFFFDF8</color>
+    <color name="widget_ketchup">#FFC23B26</color>
+    <color name="widget_mustard">#FFE9A92B</color>
+    <color name="widget_mint">#FF8CC5A8</color>
+    <color name="widget_on_ketchup">#FFFFF8EC</color>
+    <color name="widget_body_muted">#FF5C4A3D</color>
+</resources>

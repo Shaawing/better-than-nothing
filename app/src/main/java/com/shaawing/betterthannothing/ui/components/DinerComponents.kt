@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -410,6 +412,39 @@ fun <T> DinerSegmented(
             if (index < options.lastIndex) {
                 Box(Modifier.width(DinerDimens.outline).fillMaxHeight().background(c.ink))
             }
+        }
+    }
+}
+
+/** Pill-shaped on/off switch: mustard when on, ink outline, 48dp touch target. */
+@Composable
+fun DinerSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = Diner.colors
+    Box(
+        modifier = modifier
+            .size(width = 64.dp, height = 48.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(width = 56.dp, height = 32.dp)
+                .clip(CircleShape)
+                .background(if (checked) c.mustard else c.surfaceAlt)
+                .border(DinerDimens.outline, c.ink, CircleShape),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                Modifier
+                    .offset(x = if (checked) 26.dp else 2.dp)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(if (checked) c.onAccent else c.ink),
+            )
         }
     }
 }

@@ -68,13 +68,30 @@ import com.shaawing.betterthannothing.units.editableNumber
 import com.shaawing.betterthannothing.units.formatEnergy
 import com.shaawing.betterthannothing.units.parsePositiveNumber
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
+import com.shaawing.betterthannothing.data.RecentMeal
+import com.shaawing.betterthannothing.data.stepTime
+import com.shaawing.betterthannothing.units.formatHistoryDay
+import com.shaawing.betterthannothing.units.formatTime
+import java.time.ZoneId
 
 /** Callbacks for saving. All values are canonical (kJ, kg). */
 class QuickLogActions(
     val logFood: (energyKj: Double?, rough: RoughSize?, meal: MealSlot, note: String?) -> Unit,
     val logWeight: (kg: Double) -> Unit,
     val logWorkout: (name: String, minutes: Int?) -> Unit,
+)
+
+/**
+ * Edit-mode saves: the same values as [QuickLogActions] plus the new day/time, which is null
+ * when "When" wasn't changed (so the entry's exact timestamp is left alone).
+ */
+class EditActions(
+    val saveFood: (energyKj: Double?, rough: RoughSize?, meal: MealSlot, note: String?, at: LocalDateTime?) -> Unit,
+    val saveWeight: (kg: Double, at: LocalDateTime?) -> Unit,
+    val saveWorkout: (name: String, minutes: Int?, at: LocalDateTime?) -> Unit,
 )
 
 private val DefaultWorkoutIdeas = listOf("Walk", "Run", "Gym", "Push day", "Pull day", "Legs")
@@ -87,10 +104,13 @@ fun QuickLogSheet(
     units: UnitPreferences,
     lastWeightKg: Double?,
     recentWorkoutNames: List<String>,
+    recentMeals: List<RecentMeal>,
     actions: QuickLogActions,
     onDismiss: () -> Unit,
     /** Set to edit an existing entry instead of logging a new one: fields start filled in. */
     editing: LogEntry? = null,
+    /** Saves for edit mode (with the "When" stepper values). Required when [editing] is set. */
+    editActions: EditActions? = null,
     /** Shown as "Delete this entry" when editing. */
     onDelete: (() -> Unit)? = null,
     /** Backfilling from History: shown under the title, e.g. "For Mon 14 Dec". */
@@ -100,6 +120,13 @@ fun QuickLogSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
+
+    // Edit mode: the entry's current day and time, which the "When" section can change.
+    val originalAt = remember(editing) {
+        editing?.let { it.loggedAt.atZone(ZoneId.systemDefault()).toLocalDateTime().withSecond(0).withNano(0) }
+    }
+    var whenAt by rememberSaveable(editing) { mutableStateOf(originalAt?.toString()) }
+    val newAt: LocalDateTime? = whenAt?.let(LocalDateTime::parse)?.takeIf { it != originalAt }
 
     // Save, buzz, then slide the sheet away before removing it.
     fun done(save: () -> Unit) {
@@ -142,18 +169,22 @@ fun QuickLogSheet(
                     Text("For $forDateLabel", style = Diner.type.captionStrong, color = c.onAccent)
                 }
             }
+            // Edit mode: "When" sits right under the title, above Save.
+            val header: @Composable () -> Unit = {
+                whenAt?.let(LocalDateTime::parse)?.let { current -> WhenSection(current) { whenAt = it.toString() } }
+            }
             when (kind) {
-                LogKind.Food -> FoodContent(units, (editing as? LogEntry.Food)?.entry) { kj, rough, meal, note ->
-                    done { actions.logFood(kj, rough, meal, note) }
+                LogKind.Food -> FoodContent(units, (editing as? LogEntry.Food)?.entry, recentMeals, header) { kj, rough, meal, note ->
+                    done { if (editActions != null && editing != null) editActions.saveFood(kj, rough, meal, note, newAt) else actions.logFood(kj, rough, meal, note) }
                 }
                 LogKind.Weight -> {
                     val edited = (editing as? LogEntry.Weight)?.entry
-                    WeightContent(units, edited?.weightKg ?: lastWeightKg, isEdit = edited != null) { kg ->
-                        done { actions.logWeight(kg) }
+                    WeightContent(units, edited?.weightKg ?: lastWeightKg, isEdit = edited != null, header = header) { kg ->
+                        done { if (editActions != null && editing != null) editActions.saveWeight(kg, newAt) else actions.logWeight(kg) }
                     }
                 }
-                LogKind.Workout -> WorkoutContent(recentWorkoutNames, (editing as? LogEntry.Workout)?.entry) { name, minutes ->
-                    done { actions.logWorkout(name, minutes) }
+                LogKind.Workout -> WorkoutContent(recentWorkoutNames, (editing as? LogEntry.Workout)?.entry, header) { name, minutes ->
+                    done { if (editActions != null && editing != null) editActions.saveWorkout(name, minutes, newAt) else actions.logWorkout(name, minutes) }
                 }
             }
             if (editing != null && onDelete != null) {
@@ -171,10 +202,13 @@ fun QuickLogSheet(
 
 // ---------------------------------------------------------------- Food
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FoodContent(
     units: UnitPreferences,
     initial: FoodEntry?,
+    recentMeals: List<RecentMeal>,
+    header: @Composable () -> Unit,
     onLog: (energyKj: Double?, rough: RoughSize?, meal: MealSlot, note: String?) -> Unit,
 ) {
     val c = Diner.colors
@@ -198,6 +232,7 @@ private fun FoodContent(
     }
 
     Text(if (isEdit) "Edit food" else "Log food", style = t.sectionTitle.copy(fontSize = 24.sp, lineHeight = 30.sp), color = c.ink)
+    header()
 
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         MealSlot.entries.forEach { slot ->
@@ -208,6 +243,21 @@ private fun FoodContent(
                 modifier = Modifier.weight(1f),
                 horizontalPadding = 4.dp,
             )
+        }
+    }
+
+    if (!isEdit && recentMeals.isNotEmpty()) {
+        DinerLabel("Recent · one tap")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            recentMeals.forEach { m ->
+                val name = if (m.note.length > 22) m.note.take(21).trimEnd() + "…" else m.note
+                DinerChip(
+                    "$name · ${formatEnergy(m.energyKj, energyUnit)} ${energyUnit.symbol}",
+                    selected = false,
+                    // Same energy, guess flag and size as before, on the meal chip picked above.
+                    onClick = { if (m.isEstimate && m.roughSize != null) onLog(null, m.roughSize, meal, m.note) else onLog(m.energyKj, null, meal, m.note) },
+                )
+            }
         }
     }
 
@@ -222,16 +272,22 @@ private fun FoodContent(
                         onClick = { onLog(null, size, meal, note) },
                         container = if (lazyOption) c.mustard else c.surface,
                         contentColor = if (lazyOption) c.onAccent else c.ink,
-                        modifier = Modifier.weight(1f).height(64.dp + DinerDimens.buttonShadow),
+                        modifier = Modifier.weight(1f).height(100.dp + DinerDimens.buttonShadow),
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(
+                            Modifier.padding(horizontal = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             val ink = if (lazyOption) c.onAccent else c.ink
+                            val muted = if (lazyOption) c.onAccent else c.textBodyMuted
                             Text(size.label, style = t.bodyStrong, color = ink)
                             Text(
                                 "~${formatEnergy(estimate, energyUnit)} ${energyUnit.symbol}",
-                                style = t.caption,
-                                color = if (lazyOption) c.onAccent else c.textBodyMuted,
+                                style = t.captionStrong,
+                                color = ink,
                             )
+                            Text(size.example, style = t.caption, color = muted, textAlign = TextAlign.Center, maxLines = 2)
                         }
                     }
                 }
@@ -269,10 +325,76 @@ private fun FoodContent(
     )
 }
 
+// ---------------------------------------------------------------- When (edit mode)
+
+/** "When" for edit mode: ‹ Mon 14 Dec › over ‹ 6:30 pm ›. The date stops at today; time clamps within the day. */
+@Composable
+private fun WhenSection(at: LocalDateTime, onChange: (LocalDateTime) -> Unit) {
+    val c = Diner.colors
+    val today = LocalDate.now()
+    val date = at.toLocalDate()
+    DinerLabel("When")
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        WhenStepper(
+            text = formatHistoryDay(date, today),
+            decreaseLabel = "Earlier day",
+            increaseLabel = "Later day",
+            canIncrease = date < today,
+            onStep = { dir -> onChange(at.withDate(date.plusDays(dir.toLong()).coerceAtMost(today))) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        WhenStepper(
+            text = formatTime(at.toLocalTime()),
+            decreaseLabel = "Earlier time",
+            increaseLabel = "Later time",
+            canIncrease = true,
+            onStep = { dir -> onChange(at.withTime(stepTime(at.toLocalTime(), dir))) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+private fun LocalDateTime.withDate(date: LocalDate): LocalDateTime = LocalDateTime.of(date, toLocalTime())
+private fun LocalDateTime.withTime(time: LocalTime): LocalDateTime = LocalDateTime.of(toLocalDate(), time)
+
+@Composable
+private fun WhenStepper(
+    text: String,
+    decreaseLabel: String,
+    increaseLabel: String,
+    canIncrease: Boolean,
+    onStep: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = Diner.colors
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        WhenArrow("‹", decreaseLabel, true) { onStep(-1) }
+        Text(text, style = Diner.type.bodyStrong, color = c.ink, maxLines = 1, textAlign = TextAlign.Center)
+        WhenArrow("›", increaseLabel, canIncrease) { onStep(+1) }
+    }
+}
+
+@Composable
+private fun WhenArrow(symbol: String, description: String, enabled: Boolean, onClick: () -> Unit) {
+    val c = Diner.colors
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(c.surface)
+            .border(DinerDimens.outline, if (enabled) c.ink else c.dashed, CircleShape)
+            .semantics { contentDescription = description },
+    ) {
+        Text(symbol, style = Diner.type.sectionTitle.copy(fontSize = 24.sp), color = if (enabled) c.ink else c.dashed)
+    }
+}
+
 // ---------------------------------------------------------------- Weight
 
 @Composable
-private fun WeightContent(units: UnitPreferences, lastWeightKg: Double?, isEdit: Boolean, onLog: (kg: Double) -> Unit) {
+private fun WeightContent(units: UnitPreferences, lastWeightKg: Double?, isEdit: Boolean, header: @Composable () -> Unit, onLog: (kg: Double) -> Unit) {
     val c = Diner.colors
     val t = Diner.type
     val unit = units.weight
@@ -292,6 +414,7 @@ private fun WeightContent(units: UnitPreferences, lastWeightKg: Double?, isEdit:
     }
 
     Text(if (isEdit) "Edit weight" else "Log weight", style = t.sectionTitle.copy(fontSize = 24.sp, lineHeight = 30.sp), color = c.ink)
+    header()
     Text(
         when {
             isEdit -> "Fix the number and save."
@@ -348,7 +471,7 @@ private fun RoundStepButton(symbol: String, description: String, onClick: () -> 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun WorkoutContent(recentNames: List<String>, initial: WorkoutEntry?, onLog: (name: String, minutes: Int?) -> Unit) {
+private fun WorkoutContent(recentNames: List<String>, initial: WorkoutEntry?, header: @Composable () -> Unit, onLog: (name: String, minutes: Int?) -> Unit) {
     val c = Diner.colors
     val t = Diner.type
     val isEdit = initial != null
@@ -361,6 +484,7 @@ private fun WorkoutContent(recentNames: List<String>, initial: WorkoutEntry?, on
     }
 
     Text(if (isEdit) "Edit workout" else "Log workout", style = t.sectionTitle.copy(fontSize = 24.sp, lineHeight = 30.sp), color = c.ink)
+    header()
 
     DinerTextField(
         value = name,

@@ -2,7 +2,26 @@
 
 package com.shaawing.betterthannothing.ui.settings
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.shaawing.betterthannothing.BuildConfig
+import com.shaawing.betterthannothing.reminder.ReminderNotifier
+import com.shaawing.betterthannothing.reminder.formatReminderTime
+import com.shaawing.betterthannothing.reminder.stepReminderMinute
+import com.shaawing.betterthannothing.ui.components.DinerSwitch
+import java.time.LocalDate
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
@@ -66,6 +85,8 @@ fun SettingsScreen(
     onFillWithSampleData: (includeToday: Boolean) -> Unit,
     onDeleteAllData: () -> Unit,
     onThemeChange: (AppTheme) -> Unit,
+    onReminderEnabledChange: (Boolean) -> Unit,
+    onReminderMinuteChange: (Int) -> Unit,
     onPreviewCelebration: (CelebrationPreview) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -108,6 +129,8 @@ fun SettingsScreen(
             )
         }
 
+        ReminderCard(settings.reminderEnabled, settings.reminderMinuteOfDay, onReminderEnabledChange, onReminderMinuteChange)
+
         DinerCard(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Units", style = t.cardTitle, color = c.ink)
             UnitRow("Weight", WeightUnit.entries.map { it to it.symbol }, units.weight) { onUnitsChange(units.copy(weight = it)) }
@@ -126,7 +149,7 @@ fun SettingsScreen(
             }
         }
 
-        DinerCard(
+        if (BuildConfig.DEBUG) DinerCard(
             Modifier.fillMaxWidth(),
             color = c.surfaceAlt,
             shadow = 0.dp,
@@ -139,6 +162,10 @@ fun SettingsScreen(
             }
             TextButton(onClick = { pending = PendingAction.FillSampleTodayEmpty }) {
                 Text("Sample data, today empty", style = t.bodyStrong, color = c.ink)
+            }
+            val context = LocalContext.current
+            TextButton(onClick = { ReminderNotifier.show(context, LocalDate.now(), streak = 4) }) {
+                Text("Send a test reminder now", style = t.bodyStrong, color = c.ink)
             }
             DinerLabel("Preview a trophy moment", modifier = Modifier.padding(top = 6.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -194,6 +221,81 @@ fun SettingsScreen(
             },
             containerColor = c.surface,
         )
+    }
+}
+
+private fun notificationsAllowed(context: android.content.Context): Boolean =
+    NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+        (Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+
+/** Optional daily nudge: a switch, and a time stepper while it's on. */
+@Composable
+private fun ReminderCard(
+    enabled: Boolean,
+    minuteOfDay: Int,
+    onEnabledChange: (Boolean) -> Unit,
+    onMinuteChange: (Int) -> Unit,
+) {
+    val c = Diner.colors
+    val t = Diner.type
+    val context = LocalContext.current
+    var allowed by remember { mutableStateOf(notificationsAllowed(context)) }
+    var deniedJustNow by remember { mutableStateOf(false) }
+
+    // Coming back from system settings may have changed the answer.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) allowed = notificationsAllowed(context)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        allowed = notificationsAllowed(context)
+        deniedJustNow = !granted
+        if (granted) onEnabledChange(true)
+    }
+
+    DinerCard(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Reminder", style = t.cardTitle, color = c.ink)
+            DinerSwitch(checked = enabled, onCheckedChange = { on ->
+                deniedJustNow = false
+                when {
+                    !on -> onEnabledChange(false)
+                    Build.VERSION.SDK_INT >= 33 &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED ->
+                        permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    else -> onEnabledChange(true)
+                }
+            })
+        }
+        if (enabled) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StepButton("‹", "Earlier") { onMinuteChange(stepReminderMinute(minuteOfDay, -1)) }
+                Text(formatReminderTime(minuteOfDay), style = t.hero, color = c.ink)
+                StepButton("›", "Later") { onMinuteChange(stepReminderMinute(minuteOfDay, +1)) }
+            }
+        }
+        Text(
+            "One gentle nudge if nothing's logged by then. Never more than one a day.",
+            style = t.bodySmall,
+            color = c.textBodyMuted,
+        )
+        if (deniedJustNow || (enabled && !allowed)) {
+            Text(
+                "Notifications are off for this app in system settings.",
+                style = t.bodySmall,
+                color = c.textBodyMuted,
+            )
+        }
     }
 }
 

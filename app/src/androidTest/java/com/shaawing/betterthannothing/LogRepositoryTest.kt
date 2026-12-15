@@ -131,6 +131,19 @@ class LogRepositoryTest {
     }
 
     @Test
+    fun recentMealsAreNamedDistinctAndNewestFirst() = runTest {
+        repoAt(hour = 7).logFood(2_100.0, note = "Eggs on toast")
+        repoAt(hour = 8).logFood(null, RoughSize.MEAL, note = "Toasted sandwich")
+        repoAt(hour = 9).logFood(900.0) // no note: never a recent meal
+        repoAt(hour = 12).logFood(2_300.0, note = " eggs on toast ")
+
+        val meals = repoAt(hour = 19).observeRecentMeals().first()
+        assertEquals(listOf("eggs on toast", "Toasted sandwich"), meals.map { it.note })
+        assertEquals(2_300.0, meals[0].energyKj, 0.0)
+        assertTrue(meals[1].isEstimate)
+    }
+
+    @Test
     fun sampleDataFillsTwoWeeksAndClearAllEmptiesIt() = runTest {
         val repo = repoAt(hour = 16)
         repo.replaceWithSampleData(today)

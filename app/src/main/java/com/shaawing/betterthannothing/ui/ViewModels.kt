@@ -18,6 +18,9 @@ import com.shaawing.betterthannothing.data.settings.SettingsRepository
 import com.shaawing.betterthannothing.data.settings.UserSettings
 import com.shaawing.betterthannothing.units.UnitPreferences
 import com.shaawing.betterthannothing.data.HistoryDay
+import com.shaawing.betterthannothing.data.RecentMeal
+import java.time.LocalDateTime
+import java.time.ZoneId
 import com.shaawing.betterthannothing.data.LogEntry
 import com.shaawing.betterthannothing.data.LogKind
 import com.shaawing.betterthannothing.data.buildHistory
@@ -49,6 +52,7 @@ data class TodayUiState(
     val summary: TodaySummary,
     val units: UnitPreferences,
     val recentWorkoutNames: List<String>,
+    val recentMeals: List<RecentMeal>,
 )
 
 /** A just-saved entry, for the celebration/snackbar (and its Undo). */
@@ -65,6 +69,32 @@ data class LoggedEvent(
     val upgraded: Boolean,
 )
 
+/**
+ * What a log means for today's trophy, given today's summary from *before* the insert
+ * (shared by Today and History's "log for today").
+ */
+fun loggedEvent(kind: LogKind, id: Long, before: TodaySummary?): LoggedEvent {
+    val firstToday = before?.anythingLogged == false
+    // While today is unlogged, `streak` counts through yesterday, so this log extends it by one.
+    val streak = (before?.streak ?: 0) + if (firstToday) 1 else 0
+    val kindsBefore = before?.loggedKinds.orEmpty()
+    return LoggedEvent(
+        kind = kind,
+        id = id,
+        earnedTrophy = firstToday,
+        streak = streak,
+        kindsToday = kindsBefore + kind,
+        upgraded = kindsBefore.isNotEmpty() && kind !in kindsBefore,
+    )
+}
+
+/** An event for a backfilled past day: no trophy moment, just the kind and id (for Undo). */
+private fun pastLoggedEvent(kind: LogKind, id: Long) = LoggedEvent(
+    kind = kind, id = id, earnedTrophy = false, streak = 0, kindsToday = setOf(kind), upgraded = false,
+)
+
+private fun LocalDateTime.toInstantInSystemZone() = atZone(ZoneId.systemDefault()).toInstant()
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class TodayViewModel(private val logs: LogRepository, settings: SettingsRepository) : ViewModel() {
     val state: StateFlow<TodayUiState?> =
@@ -72,7 +102,8 @@ class TodayViewModel(private val logs: LogRepository, settings: SettingsReposito
             currentDateFlow().flatMapLatest { date -> logs.observeToday(date) },
             settings.settings,
             logs.observeRecentWorkoutNames(),
-        ) { data, s, recent -> TodayUiState(buildTodaySummary(data, s.energyTargetKj), s.units, recent) }
+            logs.observeRecentMeals(),
+        ) { data, s, recent, meals -> TodayUiState(buildTodaySummary(data, s.energyTargetKj), s.units, recent, meals) }
             .stateIn(viewModelScope, WhileVisible, null)
 
     private val _events = Channel<LoggedEvent>(Channel.BUFFERED)
@@ -90,21 +121,8 @@ class TodayViewModel(private val logs: LogRepository, settings: SettingsReposito
     // viewModelScope, so a save finishes even if the screen goes away mid-write.
     private fun save(kind: LogKind, insert: suspend () -> Long) = viewModelScope.launch {
         val before = state.value?.summary
-        val firstToday = before?.anythingLogged == false
-        // While today is unlogged, `streak` counts through yesterday, so this log extends it by one.
-        val streak = (before?.streak ?: 0) + if (firstToday) 1 else 0
-        val kindsBefore = before?.loggedKinds.orEmpty()
         val id = insert()
-        _events.send(
-            LoggedEvent(
-                kind = kind,
-                id = id,
-                earnedTrophy = firstToday,
-                streak = streak,
-                kindsToday = kindsBefore + kind,
-                upgraded = kindsBefore.isNotEmpty() && kind !in kindsBefore,
-            ),
-        )
+        _events.send(loggedEvent(kind, id, before))
     }
 
     companion object {
@@ -143,6 +161,9 @@ data class HistoryUiState(
     val today: LocalDate,
     val units: UnitPreferences,
     val recentWorkoutNames: List<String>,
+    val recentMeals: List<RecentMeal>,
+    /** Today's summary, so logging for today from History can celebrate like Today does. */
+    val todaySummary: TodaySummary,
 )
 
 /** History: every entry from the last [DAYS] days, with edit, delete and undo. */
@@ -151,33 +172,53 @@ class HistoryViewModel(private val logs: LogRepository, settings: SettingsReposi
     val state: StateFlow<HistoryUiState?> =
         combine(
             currentDateFlow().flatMapLatest { today ->
-                logs.observeWindow(today.minusDays(DAYS - 1L), today).map { today to buildHistory(it, today) }
+                combine(
+                    logs.observeWindow(today.minusDays(DAYS - 1L), today),
+                    logs.observeToday(today),
+                ) { window, todayData -> Triple(today, buildHistory(window, today), todayData) }
             },
             settings.settings,
             logs.observeRecentWorkoutNames(),
-        ) { (today, days), s, recent -> HistoryUiState(days, today, s.units, recent) }
+            logs.observeRecentMeals(),
+        ) { (today, days, todayData), s, recent, meals ->
+            HistoryUiState(days, today, s.units, recent, meals, buildTodaySummary(todayData, s.energyTargetKj))
+        }
             .stateIn(viewModelScope, WhileVisible, null)
 
-    /** Backfill: log against [day]; [onLogged] gets the kind and id (for the Undo). */
-    fun logFood(day: LocalDate, energyKj: Double?, rough: RoughSize?, meal: MealSlot, note: String?, onLogged: (LogKind, Long) -> Unit) =
-        viewModelScope.launch { onLogged(LogKind.Food, logs.logFood(energyKj, rough, meal, note, day)) }
+    /**
+     * Backfill: log against [day]; [onLogged] gets the event (for the Undo). For today the event
+     * carries the same trophy/upgrade info as Today's own logs; for past days it doesn't.
+     */
+    fun logFood(day: LocalDate, energyKj: Double?, rough: RoughSize?, meal: MealSlot, note: String?, onLogged: (LoggedEvent) -> Unit) =
+        save(day, LogKind.Food, onLogged) { logs.logFood(energyKj, rough, meal, note, day) }
 
-    fun logWeight(day: LocalDate, kg: Double, onLogged: (LogKind, Long) -> Unit) =
-        viewModelScope.launch { onLogged(LogKind.Weight, logs.logWeight(kg, day)) }
+    fun logWeight(day: LocalDate, kg: Double, onLogged: (LoggedEvent) -> Unit) =
+        save(day, LogKind.Weight, onLogged) { logs.logWeight(kg, day) }
 
-    fun logWorkout(day: LocalDate, name: String, minutes: Int?, onLogged: (LogKind, Long) -> Unit) =
-        viewModelScope.launch { onLogged(LogKind.Workout, logs.logWorkout(name, minutes, day = day)) }
+    fun logWorkout(day: LocalDate, name: String, minutes: Int?, onLogged: (LoggedEvent) -> Unit) =
+        save(day, LogKind.Workout, onLogged) { logs.logWorkout(name, minutes, day = day) }
 
-    fun undoLog(kind: LogKind, id: Long) = viewModelScope.launch { logs.delete(kind, id) }
+    private fun save(day: LocalDate, kind: LogKind, onLogged: (LoggedEvent) -> Unit, insert: suspend () -> Long) =
+        viewModelScope.launch {
+            val current = state.value
+            val before = current?.takeIf { day >= it.today }?.todaySummary
+            val id = insert()
+            onLogged(if (before != null) loggedEvent(kind, id, before) else pastLoggedEvent(kind, id))
+        }
+
+    fun undo(event: LoggedEvent) = viewModelScope.launch { logs.delete(event.kind, event.id) }
 
     fun delete(entry: LogEntry) = viewModelScope.launch { logs.delete(entry) }
     fun restore(entry: LogEntry) = viewModelScope.launch { logs.restore(entry) }
 
-    fun updateFood(original: FoodEntry, energyKj: Double?, rough: RoughSize?, meal: MealSlot, note: String?) =
+    // [at] (edit mode's "When") moves the entry to another day/time; null leaves it where it is.
+    fun updateFood(original: FoodEntry, energyKj: Double?, rough: RoughSize?, meal: MealSlot, note: String?, at: LocalDateTime? = null) =
         viewModelScope.launch {
             logs.update(
                 LogEntry.Food(
                     original.copy(
+                        day = at?.toLocalDate() ?: original.day,
+                        loggedAt = at?.toInstantInSystemZone() ?: original.loggedAt,
                         energyKj = energyKj ?: rough?.estimateKj,
                         isEstimate = energyKj == null && rough != null,
                         roughSize = if (energyKj != null) null else rough,
@@ -188,11 +229,32 @@ class HistoryViewModel(private val logs: LogRepository, settings: SettingsReposi
             )
         }
 
-    fun updateWeight(original: WeightEntry, kg: Double) =
-        viewModelScope.launch { logs.update(LogEntry.Weight(original.copy(weightKg = kg))) }
+    fun updateWeight(original: WeightEntry, kg: Double, at: LocalDateTime? = null) =
+        viewModelScope.launch {
+            logs.update(
+                LogEntry.Weight(
+                    original.copy(
+                        day = at?.toLocalDate() ?: original.day,
+                        loggedAt = at?.toInstantInSystemZone() ?: original.loggedAt,
+                        weightKg = kg,
+                    ),
+                ),
+            )
+        }
 
-    fun updateWorkout(original: WorkoutEntry, name: String, minutes: Int?) =
-        viewModelScope.launch { logs.update(LogEntry.Workout(original.copy(name = name.trim(), durationMinutes = minutes))) }
+    fun updateWorkout(original: WorkoutEntry, name: String, minutes: Int?, at: LocalDateTime? = null) =
+        viewModelScope.launch {
+            logs.update(
+                LogEntry.Workout(
+                    original.copy(
+                        day = at?.toLocalDate() ?: original.day,
+                        loggedAt = at?.toInstantInSystemZone() ?: original.loggedAt,
+                        name = name.trim(),
+                        durationMinutes = minutes,
+                    ),
+                ),
+            )
+        }
 
     companion object {
         const val DAYS = 90
@@ -224,6 +286,8 @@ class SettingsViewModel(
     fun setUnits(units: UnitPreferences) = viewModelScope.launch { settingsRepo.setUnits(units) }
     fun setEnergyTarget(kj: Double) = viewModelScope.launch { settingsRepo.setEnergyTarget(kj) }
     fun setTheme(theme: AppTheme) = viewModelScope.launch { settingsRepo.setTheme(theme.name) }
+    fun setReminderEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.setReminderEnabled(enabled) }
+    fun setReminderMinuteOfDay(minute: Int) = viewModelScope.launch { settingsRepo.setReminderMinuteOfDay(minute) }
     fun fillWithSampleData(includeToday: Boolean) = viewModelScope.launch { logs.replaceWithSampleData(includeToday = includeToday) }
     fun deleteAllData() = viewModelScope.launch { logs.clearAll() }
 

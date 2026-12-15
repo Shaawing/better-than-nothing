@@ -38,6 +38,9 @@ data class TodayData(
 /** How far back streaks are counted. */
 const val STREAK_LOOKBACK_DAYS = 400L
 
+/** How many named food entries to scan when de-duplicating recent meals. */
+private const val RECENT_MEALS_SCAN = 80
+
 class LogRepository(
     private val db: BtnDatabase,
     private val clock: Clock = Clock.systemDefaultZone(),
@@ -143,6 +146,10 @@ class LogRepository(
     }
 
     fun observeRecentWorkoutNames(limit: Int = 6): Flow<List<String>> = dao.recentWorkoutNames(limit)
+
+    /** Recent distinct named meals (newest first), for one-tap repeats. */
+    fun observeRecentMeals(limit: Int = RECENT_MEALS_LIMIT): Flow<List<RecentMeal>> =
+        dao.recentFoodWithNotes(RECENT_MEALS_SCAN).map { recentMeals(it, limit) }
 
     // --- Maintenance (Settings › Developer) ---
 

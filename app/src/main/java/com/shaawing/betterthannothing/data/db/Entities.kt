@@ -37,11 +37,11 @@ enum class MealSlot(val label: String, /** Used as the time when backfilling a p
  * from the energy totals. Estimates are deliberately round numbers. Stored by name: labels
  * and numbers can change, constant names can't (UNKNOWN is the "A lot, idk" option).
  */
-enum class RoughSize(val label: String, val estimateKj: Double) {
-    SNACK("Small", 600.0),
-    MEAL("Medium", 2_500.0),
-    BIG("Large", 4_000.0),
-    UNKNOWN("A lot, idk", 5_500.0),
+enum class RoughSize(val label: String, val estimateKj: Double, /** Guidance shown on the button. Code only, not stored. */ val example: String) {
+    SNACK("Small", 600.0, "A banana or a flat white"),
+    MEAL("Medium", 2_500.0, "2 eggs on toast and an OJ"),
+    BIG("Large", 4_000.0, "Burger, chips and a soft drink"),
+    UNKNOWN("A lot, idk", 5_500.0, "Half a pizza, a beer, regrets"),
 }
 
 @Entity(tableName = "food_entries", indices = [Index("day")])

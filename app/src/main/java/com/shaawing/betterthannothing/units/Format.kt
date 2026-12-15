@@ -52,3 +52,6 @@ fun formatHistoryDay(date: LocalDate, today: LocalDate): String = when (date) {
 /** Local time of day, e.g. "12:30 pm". */
 fun formatTime(instant: Instant, zone: ZoneId = ZoneId.systemDefault()): String =
     instant.atZone(zone).format(timeFormat).lowercase(AuLocale)
+
+/** A wall-clock time, e.g. "6:30 pm". */
+fun formatTime(time: java.time.LocalTime): String = time.format(timeFormat).lowercase(AuLocale)

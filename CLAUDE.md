@@ -9,8 +9,9 @@ A personal Android fitness tracker for logging energy intake, body weight and wo
 ### Where the code is
 
 - Branch `feature/quick-log`, with everything committed. Commits so far: `eabaecb` scaffold → `ea03155` Room/DataStore → `61c4929` quick logging, rewards, streaks, themes, editable history → "Add History backfill, always-estimated food energy and DB v2" (History's + per day, rough sizes all store energy, migration v1→v2 with `MigrationTest`, plate number fix, this status section). Run `git log` to confirm.
+- **Uncommitted on `feature/quick-log` (15 Dec 2026):** rough-guess examples, recent meals, edit date/time, History-today celebration, home-screen widget, gentle reminder and the debug-only Developer card. Built by three parallel Sonnet workers in worktrees, then merged and reviewed. The user hasn't asked for a commit yet.
 - **Nothing has been pushed.** `main` on GitHub only has the LICENSE. The user hasn't yet decided whether to merge into `main` and push. Ask; a fast-forward of `main` was suggested.
-- Tests: 28 JVM (`testDebugUnitTest`) and 8 on-device (`connectedDebugAndroidTest`), all passing.
+- Tests: 46 JVM (`testDebugUnitTest`) and 9 on-device (`connectedDebugAndroidTest`), all passing.
 - The latest release build is installed on the user's S10+. Its data is sample data plus the user's own test logs, so it isn't precious, but **don't delete it without asking**. The theme is Diner. The first-launch theme picker was already used during testing, so clearing app data is the only way to see it again.
 
 ### Done
@@ -22,6 +23,11 @@ A personal Android fitness tracker for logging energy intake, body weight and wo
 5. Colour themes (4), picked on first launch.
 6. History: edit (tap), delete (swipe, with Undo), backfill any day (+).
 7. Every food entry records energy. Rough guesses are fine.
+8. Rough-guess buttons show examples; a "Recent" row of named meals repeats one in one tap.
+9. Edit mode can move an entry to another day/time ("When" steppers under the title).
+10. History's + for *today* celebrates exactly like Today's buttons (shared `loggedEvent()` / `handleLoggedToday`).
+11. Home-screen widget (`widget/`): status line plus Food/Weight/Workout buttons that open the app on that sheet.
+12. Optional gentle reminder (`reminder/`), off by default; Settings › Reminder. The Developer card shows in debug builds only.
 
 ### Next up / open items
 
@@ -33,12 +39,11 @@ Roughly in priority order. Confirm with the user before starting.
 - Pending small decisions the user hasn't answered:
   - Is 5,500 kJ right for "A lot, idk"?
   - Should the 3–6 day (Flame) streak half of the TODAY badge get its own colour, given it's mustard like the left half?
-  - Should editing allow moving an entry to another date or time (e.g. dinner logged the next morning)?
 - Known gaps:
-  - Logging for *today* from History's + doesn't trigger the first-log celebration (only Today's buttons do).
   - Height and distance unit settings exist but nothing uses them yet.
-  - The Settings › Developer card should be hidden or removed before "real" use.
-- Later ideas from the roadmap: a home-screen widget for one-tap logging, an optional gentle daily reminder notification, a Baseline Profile for startup speed, and updating the toolchain (AGP 8.7.2, Kotlin 2.1.0 and the Compose BOM from 2024.12 were chosen because they were cached locally).
+  - Not yet verified on device (phone disconnected mid-test): History + celebration for an empty today, and the reminder notification's look/actions (debug build › Developer › "Send a test reminder now").
+  - The widget's midnight-refresh alarm is lost after a force-stop until the next 30-minute `onUpdate`.
+- Later ideas from the roadmap: a Baseline Profile for startup speed, and updating the toolchain (AGP 8.7.2, Kotlin 2.1.0 and the Compose BOM from 2024.12 were chosen because they were cached locally).
 
 ### How the user likes to work
 
@@ -55,7 +60,9 @@ Roughly in priority order. Confirm with the user before starting.
 - Trophies: metal = how many kinds logged, **separate stickers** = which kinds. The user tried attachments drawn on the trophy, asked for them to be clearer, then chose stickers.
 - Today: **one combined TODAY badge** (trophy + streak), not two badges. Copy escalates per kind: "Better than nothing" → "Even better than nothing" → "Better than most!".
 - Food: **never missing energy**. Rough guesses always store an estimate.
-- Misclicks: fix them in History (tap to edit, swipe to delete, Undo everywhere). Missed days can be backfilled.
+- Misclicks: fix them in History (tap to edit, swipe to delete, Undo everywhere). Missed days can be backfilled. Editing can move an entry's day/time (15-min steps, not past today); the meal slot isn't changed automatically.
+- Rough-guess examples: Small "A banana or a flat white", Medium "2 eggs on toast and an OJ", Large "Burger, chips and a soft drink", A lot "Half a pizza, a beer, regrets" (`RoughSize.example`).
+- Widget and reminder: no new dependencies (RemoteViews + AlarmManager, inexact alarms only). Reminder is off by default, at most one a day, only if nothing is logged, and never threatens the streak.
 
 ## Product principles
 
@@ -116,6 +123,8 @@ app/src/main/java/com/shaawing/betterthannothing/
     settings/SettingsScreen.kt
     reward/CelebrationOverlay.kt
   units/                   Units (enums, conversions), Format (AU formatting), Parse (input parsing)
+  widget/                  QuickLogIntent (shared deep-link contract), QuickLogWidgetProvider, WidgetStatus
+  reminder/                ReminderLogic (pure), ReminderScheduler, ReminderReceiver(+Boot), ReminderNotifier
 app/schemas/               exported Room schemas (committed; also androidTest assets)
 app/src/main/res/font/     fraunces_extrabold.ttf, dm_sans_{regular,medium,bold}.ttf (OFL licences in third_party/fonts/)
 ```
@@ -203,18 +212,20 @@ There are four themes (`ui/theme/Color.kt`, `AppTheme` in `Theme.kt`): **Diner**
 
 - **Today:** date and title (settings icon top right). Then the **TODAY badge**, once anything is logged (see Rewards), or a faded at-risk streak badge. Then the **energy plate card** (per-meal breakdown; replaced by the napping-trophy `NothingYetCard` until something is logged today), weight and workout cards with a sparkline, three quick-log buttons (Food = ketchup, Weight = mustard, Workout = mint), and a dashed hint card. The energy, weight and workout cards are tappable and jump to History.
 - **Quick-log sheet** (`QuickLogSheet`, a ModalBottomSheet):
-  - **Food:** meal chips (auto-picked by time), four *one-tap* rough guesses (Small / Medium / Large / "A lot, idk", the last highlighted as the no-effort option), or a typed number plus an optional note. Every option records energy.
+  - **Food:** meal chips (auto-picked by time), four *one-tap* rough guesses (Small / Medium / Large / "A lot, idk", the last highlighted as the no-effort option), or a typed number plus an optional note. Every option records energy. Each guess shows `RoughSize.example`. A note typed before tapping a guess is saved with it, and named meals appear in a **Recent · one tap** row (`observeRecentMeals()`, de-duped by note).
   - **Weight:** pre-filled with the last weigh-in, ±0.1 steppers.
   - **Workout:** name (recent names first as chips), optional duration chips. A blank name logs as "Workout".
   - Every save buzzes, closes the sheet and offers **Undo**. Typed values are validated (`ENERGY_ENTRY_RANGE_KJ`, `WEIGHT_ENTRY_RANGE_KG`) with a gentle inline message.
-  - The same sheet does **edit mode** (`editing = entry`: prefilled, Save, "Delete this entry") and **backfill mode** (`forDateLabel`: a "For Mon 14 Dec" pill).
+  - The same sheet does **edit mode** (`editing = entry` + `EditActions`: prefilled, "When" date/time steppers, Save, "Delete this entry") and **backfill mode** (`forDateLabel`: a "For Mon 14 Dec" pill).
   - Saves from Today run in `viewModelScope`, and results come back as one-shot `LoggedEvent`s over a Channel.
 - **History** (`HistoryScreen`, `HistoryViewModel`): every day from today back to the earliest entry (at least 7; max window 90 days), newest first. Each day header has a mini `LoggedTrophy` (dashed if missed, pending if today), "Today" / "Yesterday" / "Mon 14 Dec", count and metal, energy total, and a **+** (a menu of Food/Weight/Workout to backfill that day). Each row shows the kind's sticker, title, detail and time.
   - **Tap a row to edit.** **Swipe left to delete** (also an accessibility action). Undo re-inserts the exact entity (same id) via `LogRepository.restore()`.
   - Backfills earn that day's trophy and can repair a streak (on purpose). They get a snackbar with Undo and no celebration.
   - `LogEntry` (sealed) wraps the Room entities. Use `entry.key` for keys, because ids are only unique per table.
 - **Progress:** the "Weigh Better Than Nothing" chart, the trophy shelf (2 rows of 7, `StreakBadge` in the header) with a "Trophy key" card, and average energy and workout-count tiles.
-- **Settings:** a theme grid, a daily energy target stepper (100 kJ / 25 kcal), unit pickers, "Reset to Australian defaults", and the **Developer** card: fill sample data, "Sample data, today empty", celebration previews (day 1/4/7/30/100, Silver, Gold), a streak tier showcase, and delete all data (with a confirm).
+- **Deep link:** `QuickLogIntent.open(context, kind)` (extra `com.shaawing.betterthannothing.QUICK_LOG` = `LogKind` name) opens Today with that sheet. `MainActivity` is `singleTop`. Used by the widget and the reminder's Food/Weight/Workout actions. Test it with `adb shell am start -n com.shaawing.betterthannothing/.MainActivity --es com.shaawing.betterthannothing.QUICK_LOG Weight`.
+- **Widget:** 4×1 (resizable); status from `buildWidgetStatus()`, re-tinted to the chosen theme on API 31+. Refreshed by an app-scope collector in `BtnApplication`, `onUpdate` (30 min), and an inexact alarm just after midnight.
+- **Settings:** a theme grid, a daily energy target stepper (100 kJ / 25 kcal), a **Reminder** card (`DinerSwitch`, 30-min time stepper, default 7:30 pm), unit pickers, "Reset to Australian defaults", and the **Developer** card: fill sample data, "Sample data, today empty", celebration previews (day 1/4/7/30/100, Silver, Gold), a streak tier showcase, a test reminder, and delete all data (with a confirm). **Debug builds only** (`BuildConfig.DEBUG`).
 
 ## Rewards
 

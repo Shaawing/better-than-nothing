@@ -52,6 +52,7 @@ import com.shaawing.betterthannothing.data.rewardCopy
 import com.shaawing.betterthannothing.data.upgradeCopy
 import com.shaawing.betterthannothing.ui.reward.Celebration
 import com.shaawing.betterthannothing.ui.reward.CelebrationOverlay
+import com.shaawing.betterthannothing.ui.log.EditActions
 import com.shaawing.betterthannothing.ui.log.QuickLogActions
 import com.shaawing.betterthannothing.ui.log.QuickLogSheet
 import androidx.compose.ui.Alignment
@@ -76,6 +77,7 @@ import com.shaawing.betterthannothing.ui.settings.CelebrationPreview
 import com.shaawing.betterthannothing.ui.settings.SettingsScreen
 import com.shaawing.betterthannothing.ui.theme.Diner
 import com.shaawing.betterthannothing.ui.today.TodayScreen
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 private enum class TopDestination(val route: String, val label: String, @DrawableRes val icon: Int) {
@@ -91,7 +93,7 @@ private const val SETTINGS_ROUTE = "settings"
  * shows the theme picker instead of the app.
  */
 @Composable
-fun BtnRoot() {
+fun BtnRoot(quickLogRequest: MutableStateFlow<LogKind?> = MutableStateFlow(null)) {
     val vm: AppViewModel = viewModel(factory = AppViewModel.Factory)
     val settings by vm.settings.collectAsStateWithLifecycle()
     val s = settings
@@ -112,12 +114,12 @@ fun BtnRoot() {
             )
         }
     } else {
-        BetterThanNothingTheme(chosen) { BtnApp() }
+        BetterThanNothingTheme(chosen) { BtnApp(quickLogRequest) }
     }
 }
 
 @Composable
-fun BtnApp() {
+fun BtnApp(quickLogRequest: MutableStateFlow<LogKind?> = MutableStateFlow(null)) {
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
@@ -134,9 +136,52 @@ fun BtnApp() {
         }
     }
 
+    // A widget/notification asked for a quick-log sheet: get to Today; its route then opens the sheet.
+    val quickLogPending by quickLogRequest.collectAsStateWithLifecycle()
+    LaunchedEffect(quickLogPending, route) {
+        if (quickLogPending != null && route != null && route != TopDestination.Today.route) selectTab(TopDestination.Today)
+    }
+
     var celebration by remember { mutableStateOf<Celebration?>(null) }
     var afterCelebration by remember { mutableStateOf<(() -> Unit)?>(null) }
     var logPulse by remember { mutableIntStateOf(0) }
+
+    /**
+     * A log made for *today* (from Today's buttons or History's +): the first of the day earns the
+     * trophy celebration, a new kind upgrades it, otherwise an Undo snackbar. [undo] removes it.
+     */
+    fun handleLoggedToday(event: LoggedEvent, undo: (LoggedEvent) -> Unit) {
+        logPulse++
+        fun offerUndo(message: String) {
+            snackbar.currentSnackbarData?.dismiss()
+            scope.launch {
+                val result = snackbar.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Short)
+                if (result == SnackbarResult.ActionPerformed) undo(event)
+            }
+        }
+        if (event.earnedTrophy) {
+            // Big moment first; the Undo snackbar follows once it's dismissed.
+            celebration = Celebration(
+                copy = rewardCopy(event.streak),
+                streak = event.streak,
+                milestone = isMilestone(event.streak),
+                kinds = event.kindsToday,
+            )
+            afterCelebration = { offerUndo("${event.kind.label} logged. Trophy's on the shelf.") }
+        } else if (event.upgraded) {
+            // A new kind of log today: the trophy levels up (bronze → silver → gold).
+            celebration = Celebration(
+                copy = upgradeCopy(event.kindsToday),
+                streak = event.streak,
+                milestone = false,
+                kinds = event.kindsToday,
+                newKind = event.kind,
+            )
+            afterCelebration = { offerUndo("${event.kind.label} logged. Trophy upgraded.") }
+        } else {
+            offerUndo("${event.kind.label} logged.")
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
@@ -170,40 +215,12 @@ fun BtnApp() {
                     val vm: TodayViewModel = viewModel(factory = TodayViewModel.Factory)
                     val state by vm.state.collectAsStateWithLifecycle()
                     var openSheet by rememberSaveable { mutableStateOf<LogKind?>(null) }
+                    LaunchedEffect(quickLogPending) {
+                        quickLogPending?.let { openSheet = it; quickLogRequest.value = null }
+                    }
 
                     LaunchedEffect(vm) {
-                        vm.events.collect { event ->
-                            logPulse++
-                            fun offerUndo(message: String) {
-                                snackbar.currentSnackbarData?.dismiss()
-                                scope.launch {
-                                    val result = snackbar.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Short)
-                                    if (result == SnackbarResult.ActionPerformed) vm.undo(event)
-                                }
-                            }
-                            if (event.earnedTrophy) {
-                                // Big moment first; the Undo snackbar follows once it's dismissed.
-                                celebration = Celebration(
-                                    copy = rewardCopy(event.streak),
-                                    streak = event.streak,
-                                    milestone = isMilestone(event.streak),
-                                    kinds = event.kindsToday,
-                                )
-                                afterCelebration = { offerUndo("${event.kind.label} logged. Trophy's on the shelf.") }
-                            } else if (event.upgraded) {
-                                // A new kind of log today: the trophy levels up (bronze → silver → gold).
-                                celebration = Celebration(
-                                    copy = upgradeCopy(event.kindsToday),
-                                    streak = event.streak,
-                                    milestone = false,
-                                    kinds = event.kindsToday,
-                                    newKind = event.kind,
-                                )
-                                afterCelebration = { offerUndo("${event.kind.label} logged. Trophy upgraded.") }
-                            } else {
-                                offerUndo("${event.kind.label} logged.")
-                            }
-                        }
+                        vm.events.collect { event -> handleLoggedToday(event, vm::undo) }
                     }
 
                     state?.let { s ->
@@ -221,6 +238,7 @@ fun BtnApp() {
                                 units = s.units,
                                 lastWeightKg = s.summary.weightKg,
                                 recentWorkoutNames = s.recentWorkoutNames,
+                                recentMeals = s.recentMeals,
                                 actions = QuickLogActions(
                                     logFood = vm::logFood,
                                     logWeight = vm::logWeight,
@@ -261,15 +279,20 @@ fun BtnApp() {
                             val dayName = formatHistoryDay(date, s.today)
                             // "…logged for today/yesterday." or "…logged for Mon 14 Dec."
                             val forText = if (date >= s.today.minusDays(1)) dayName.lowercase() else dayName
-                            val loggedFor: (LogKind, Long) -> Unit = { k, id ->
-                                snackbar.currentSnackbarData?.dismiss()
-                                scope.launch {
-                                    val result = snackbar.showSnackbar(
-                                        "${k.label} logged for $forText.",
-                                        actionLabel = "Undo",
-                                        duration = SnackbarDuration.Short,
-                                    )
-                                    if (result == SnackbarResult.ActionPerformed) vm.undoLog(k, id)
+                            val loggedFor: (LoggedEvent) -> Unit = { event ->
+                                if (date >= s.today) {
+                                    // Logging for today from History behaves exactly like Today's buttons.
+                                    handleLoggedToday(event, vm::undo)
+                                } else {
+                                    snackbar.currentSnackbarData?.dismiss()
+                                    scope.launch {
+                                        val result = snackbar.showSnackbar(
+                                            "${event.kind.label} logged for $forText.",
+                                            actionLabel = "Undo",
+                                            duration = SnackbarDuration.Short,
+                                        )
+                                        if (result == SnackbarResult.ActionPerformed) vm.undo(event)
+                                    }
                                 }
                             }
                             QuickLogSheet(
@@ -278,6 +301,7 @@ fun BtnApp() {
                                 lastWeightKg = s.days.asSequence().flatMap { it.entries }
                                     .filterIsInstance<LogEntry.Weight>().firstOrNull()?.entry?.weightKg,
                                 recentWorkoutNames = s.recentWorkoutNames,
+                                recentMeals = s.recentMeals,
                                 forDateLabel = dayName,
                                 actions = QuickLogActions(
                                     logFood = { kj, rough, meal, note -> vm.logFood(date, kj, rough, meal, note, loggedFor) },
@@ -293,14 +317,16 @@ fun BtnApp() {
                                 units = s.units,
                                 lastWeightKg = null,
                                 recentWorkoutNames = s.recentWorkoutNames,
+                                recentMeals = emptyList(), // no one-tap repeats while editing
                                 editing = entry,
-                                actions = QuickLogActions(
-                                    logFood = { kj, rough, meal, note ->
-                                        (entry as? LogEntry.Food)?.let { vm.updateFood(it.entry, kj, rough, meal, note); saved() }
+                                actions = QuickLogActions(logFood = { _, _, _, _ -> }, logWeight = { }, logWorkout = { _, _ -> }),
+                                editActions = EditActions(
+                                    saveFood = { kj, rough, meal, note, at ->
+                                        (entry as? LogEntry.Food)?.let { vm.updateFood(it.entry, kj, rough, meal, note, at); saved() }
                                     },
-                                    logWeight = { kg -> (entry as? LogEntry.Weight)?.let { vm.updateWeight(it.entry, kg); saved() } },
-                                    logWorkout = { name, minutes ->
-                                        (entry as? LogEntry.Workout)?.let { vm.updateWorkout(it.entry, name, minutes); saved() }
+                                    saveWeight = { kg, at -> (entry as? LogEntry.Weight)?.let { vm.updateWeight(it.entry, kg, at); saved() } },
+                                    saveWorkout = { name, minutes, at ->
+                                        (entry as? LogEntry.Workout)?.let { vm.updateWorkout(it.entry, name, minutes, at); saved() }
                                     },
                                 ),
                                 onDelete = { deleteWithUndo(entry) },
@@ -325,6 +351,8 @@ fun BtnApp() {
                             onFillWithSampleData = vm::fillWithSampleData,
                             onDeleteAllData = vm::deleteAllData,
                             onThemeChange = vm::setTheme,
+                            onReminderEnabledChange = vm::setReminderEnabled,
+                            onReminderMinuteChange = vm::setReminderMinuteOfDay,
                             onPreviewCelebration = { preview ->
                                 celebration = when (preview) {
                                     is CelebrationPreview.FirstLog -> Celebration(
