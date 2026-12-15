@@ -11,7 +11,8 @@ import java.time.LocalDate
  * Kept free of Android and Room so they're covered by plain JVM unit tests.
  */
 
-fun buildTodaySummary(data: TodayData, targetKj: Double): TodaySummary {
+/** [profile] lets big workout days top up the target (see `workoutEnergy`). */
+fun buildTodaySummary(data: TodayData, targetKj: Double, profile: Profile = Profile()): TodaySummary {
     val meals = MealSlot.entries.mapNotNull { slot ->
         val entries = data.food.filter { it.meal == slot }
         if (entries.isEmpty()) {
@@ -29,19 +30,22 @@ fun buildTodaySummary(data: TodayData, targetKj: Double): TodaySummary {
     val latest = dailyWeights.lastOrNull()
     val weekEarlier = latest?.let { l -> dailyWeights.lastOrNull { it.date <= l.date.minusDays(7) } }
 
+    val workoutEnergy = workoutEnergy(data.workouts, profile, latest?.weightKg, data.date)
     val workout = data.workouts.lastOrNull()?.let { last ->
         val minutes = data.workouts.mapNotNull { it.durationMinutes }
         WorkoutSummary(
             name = last.name,
             totalMinutes = minutes.takeIf { it.isNotEmpty() }?.sum(),
             count = data.workouts.size,
+            burnedKj = workoutEnergy?.burnedKj,
         )
     }
 
     val weighedInToday = latest?.date == data.date
     return TodaySummary(
         date = data.date,
-        targetKj = targetKj,
+        targetKj = targetKj + (workoutEnergy?.bonusKj ?: 0.0),
+        workoutBonusKj = workoutEnergy?.bonusKj ?: 0.0,
         meals = meals,
         weightKg = latest?.weightKg,
         weightWeekDeltaKg = if (latest != null && weekEarlier != null) latest.weightKg - weekEarlier.weightKg else null,

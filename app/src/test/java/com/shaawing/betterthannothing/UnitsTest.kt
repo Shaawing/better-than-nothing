@@ -27,10 +27,10 @@ import java.time.LocalDate
 class UnitsTest {
 
     @Test
-    fun defaultsAreAustralianStandard() {
+    fun defaultsAreMetricWithKcal() {
         val defaults = UnitPreferences()
         assertEquals(WeightUnit.KG, defaults.weight)
-        assertEquals(EnergyUnit.KJ, defaults.energy)
+        assertEquals(EnergyUnit.KCAL, defaults.energy)
         assertEquals(HeightUnit.CM, defaults.height)
         assertEquals(DistanceUnit.KM, defaults.distance)
     }

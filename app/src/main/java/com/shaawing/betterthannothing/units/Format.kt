@@ -7,6 +7,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 val AuLocale: Locale = Locale.forLanguageTag("en-AU")
@@ -19,6 +20,24 @@ fun formatEnergy(kj: Double, unit: EnergyUnit): String =
     NumberFormat.getIntegerInstance(AuLocale).format(unit.fromKj(kj).roundToLong())
 
 /** Weight to one decimal place, e.g. "82.7". */
+/** Snaps to the energy stepper's grid: 100 kJ or 25 kcal. */
+fun snapEnergyKj(kj: Double, unit: EnergyUnit): Double {
+    val step = if (unit == EnergyUnit.KJ) 100.0 else 25.0
+    return unit.toKj((unit.fromKj(kj) / step).roundToInt() * step)
+}
+
+/** A rough-guess size, rounded to 100 kJ / 50 kcal ("~600 kcal", not "~598"). */
+fun formatRoughEnergy(kj: Double, unit: EnergyUnit): String {
+    val step = if (unit == EnergyUnit.KJ) 100.0 else 50.0
+    return formatEnergy(unit.toKj((unit.fromKj(kj) / step).roundToInt() * step), unit)
+}
+
+/** A rough figure, rounded to 50 kJ / 10 kcal so it doesn't look more precise than it is ("1,050"). */
+fun formatApproxEnergy(kj: Double, unit: EnergyUnit): String {
+    val step = if (unit == EnergyUnit.KJ) 50.0 else 10.0
+    return formatEnergy(unit.toKj((unit.fromKj(kj) / step).roundToInt() * step), unit)
+}
+
 fun formatWeight(kg: Double, unit: WeightUnit): String =
     String.format(AuLocale, "%.1f", unit.fromKg(kg))
 
@@ -55,3 +74,9 @@ fun formatTime(instant: Instant, zone: ZoneId = ZoneId.systemDefault()): String 
 
 /** A wall-clock time, e.g. "6:30 pm". */
 fun formatTime(time: java.time.LocalTime): String = time.format(timeFormat).lowercase(AuLocale)
+
+/** "178 cm" or "5′10″". */
+fun formatHeight(cm: Double, unit: HeightUnit): String = when (unit) {
+    HeightUnit.CM -> "${cm.roundToInt()} cm"
+    HeightUnit.FT_IN -> cmToFeetInches(cm).let { (ft, inch) -> "$ft′$inch″" }
+}

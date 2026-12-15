@@ -5,7 +5,17 @@ import com.shaawing.betterthannothing.data.TodaySummary
 import com.shaawing.betterthannothing.data.db.FoodEntry
 import com.shaawing.betterthannothing.data.db.MealSlot
 import com.shaawing.betterthannothing.data.db.RoughSize
+import com.shaawing.betterthannothing.data.RecentMeal
+import com.shaawing.betterthannothing.data.RecentWorkout
+import com.shaawing.betterthannothing.data.Usuals
+import com.shaawing.betterthannothing.data.asRecentMeal
+import com.shaawing.betterthannothing.data.db.WorkoutEntry
 import com.shaawing.betterthannothing.data.recentMeals
+import com.shaawing.betterthannothing.data.recentWorkouts
+import com.shaawing.betterthannothing.data.toFavourite
+import com.shaawing.betterthannothing.data.toMeal
+import com.shaawing.betterthannothing.data.toWorkout
+import org.junit.Assert.assertNull
 import com.shaawing.betterthannothing.data.stepTime
 import com.shaawing.betterthannothing.ui.loggedEvent
 import org.junit.Assert.assertEquals
@@ -16,7 +26,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 
-class RecentMealsTest {
+class UsualsTest {
     private val day = LocalDate.of(2026, 12, 15)
 
     private fun food(minute: Long, note: String?, kj: Double = 1_000.0, rough: RoughSize? = null) = FoodEntry(
@@ -49,6 +59,47 @@ class RecentMealsTest {
         assertEquals(6, result.size)
         assertEquals("Meal 10", result.first().note)
         assertEquals("Meal 5", result.last().note)
+    }
+
+    private fun workout(minute: Long, name: String, minutes: Int? = null) = WorkoutEntry(
+        day = day,
+        loggedAt = Instant.ofEpochSecond(1_800_000_000L + minute * 60),
+        name = name,
+        durationMinutes = minutes,
+    )
+
+    @Test
+    fun recentWorkoutsAreDistinctByNameWithTheNewestDuration() {
+        val result = recentWorkouts(
+            listOf(workout(1, "Run", 30), workout(2, "Legs", 45), workout(3, " run ", 20)),
+        )
+        assertEquals(listOf(RecentWorkout("run", 20), RecentWorkout("Legs", 45)), result)
+    }
+
+    @Test
+    fun favouritesRoundTripAndMatchByName() {
+        val at = Instant.ofEpochSecond(1_800_000_000L)
+        val meal = RecentMeal("Pad thai ", 3_400.0, isEstimate = false, roughSize = null)
+        val fav = meal.toFavourite(at)
+        assertEquals(LogKind.Food, fav.kind)
+        assertEquals("pad thai", fav.key)
+        assertEquals(RecentMeal("Pad thai", 3_400.0, false, null), fav.toMeal())
+
+        val run = RecentWorkout("Run", 30)
+        assertEquals(run, run.toFavourite(at).toWorkout())
+
+        // Starred status matches by name, whatever the case or energy.
+        val usuals = Usuals(favouriteMeals = listOf(fav.toMeal()!!), favouriteWorkouts = listOf(run))
+        assertTrue(usuals.isFavourite(RecentMeal("PAD THAI", 2_000.0, false, null)))
+        assertFalse(usuals.isFavourite(RecentMeal("Laksa", 3_000.0, false, null)))
+        assertTrue(usuals.isFavourite(RecentWorkout("run", null)))
+    }
+
+    @Test
+    fun onlyNamedMealsCanBeStarred() {
+        assertNull(food(1, null).asRecentMeal())
+        assertNull(food(1, "  ").asRecentMeal())
+        assertEquals("Toastie", food(1, " Toastie ").asRecentMeal()?.note)
     }
 
     @Test

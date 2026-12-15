@@ -10,7 +10,8 @@ A personal Android fitness tracker for logging energy intake, body weight and wo
 
 - Branch `feature/quick-log`, with everything committed. Commits so far: `eabaecb` scaffold → `ea03155` Room/DataStore → `61c4929` quick logging, rewards, streaks, themes, editable history → "Add History backfill, always-estimated food energy and DB v2" (History's + per day, rough sizes all store energy, migration v1→v2 with `MigrationTest`, plate number fix, this status section). Run `git log` to confirm.
 - **15 Dec 2026:** rough-guess examples, recent meals, edit date/time, History-today celebration, home-screen widget, gentle reminder and the debug-only Developer card (built by three parallel Sonnet workers in worktrees, merged and reviewed), all verified on the S10+. `feature/quick-log` is **pushed** to GitHub; `main` still only has the LICENSE (merging it is the user's call).
-- Tests: 46 JVM (`testDebugUnitTest`) and 9 on-device (`connectedDebugAndroidTest`), all passing.
+- **16 Dec 2026 (uncommitted):** Recent | ★ Favourites for food and workouts, DB v3 (`favourites` table); "About you" profile + personal energy estimate; workouts top up the day's target. Verified on the S10+; the user hasn't asked for a commit yet.
+- Tests: 61 JVM (`testDebugUnitTest`) and 11 on-device (`connectedDebugAndroidTest`), all passing.
 - The latest release build is installed on the user's S10+. Its data is sample data plus the user's own test logs, so it isn't precious, but **don't delete it without asking**. The theme is Diner. The first-launch theme picker was already used during testing, so clearing app data is the only way to see it again.
 
 ### Done
@@ -27,6 +28,9 @@ A personal Android fitness tracker for logging energy intake, body weight and wo
 10. History's + for *today* celebrates exactly like Today's buttons (shared `loggedEvent()` / `handleLoggedToday`).
 11. Home-screen widget (`widget/`): status line plus Food/Weight/Workout buttons that open the app on that sheet.
 12. Optional gentle reminder (`reminder/`), off by default; Settings › Reminder. The Developer card shows in debug builds only.
+14. "About you" (Settings): height, year born, sex, activity, goal → a suggested energy target ("Use this"); a one-time nudge on Today.
+15. Workouts: rough burn shown on Today and in History; big workout days add to that day's target (never subtract).
+13. "Your usuals": Recent | ★ Favourites tabs in the Food and Workout sheets, with a ☆ on every row; History's edit sheet has an "Add to favourites" toggle.
 
 ### Next up / open items
 
@@ -36,10 +40,10 @@ Roughly in priority order. Confirm with the user before starting.
 - **Backup and export.** All data lives only on the phone, so losing the phone means losing the data. Plan: export/import a JSON or CSV file via the Android share sheet or the Storage Access Framework (e.g. to Drive or Dropbox). This was step 6 of the original roadmap and is the most important gap.
 - **Refine the log categories.** The user said "we can refine the log categories later" (food/weight/workout options, rough-size values, workout detail).
 - Pending small decisions the user hasn't answered:
-  - Is 5,500 kJ right for "A lot, idk"?
+  - Is ~1,300 kcal (5,500 kJ) right for "A lot, idk"?
   - Should the 3–6 day (Flame) streak half of the TODAY badge get its own colour, given it's mustard like the left half?
 - Known gaps:
-  - Height and distance unit settings exist but nothing uses them yet.
+  - The distance unit setting exists but nothing uses it yet.
   - The widget's midnight-refresh alarm is lost after a force-stop until the next 30-minute `onUpdate`.
 - Later ideas from the roadmap: a Baseline Profile for startup speed, and updating the toolchain (AGP 8.7.2, Kotlin 2.1.0 and the Compose BOM from 2024.12 were chosen because they were cached locally).
 
@@ -54,12 +58,17 @@ Roughly in priority order. Confirm with the user before starting.
 
 - Stack: Kotlin + Jetpack Compose + Room ("standard tools").
 - Look: the Diner theme (from 3 mockups), plus 3 extra palettes chosen on first launch.
-- Units: Australian defaults (kg, **kJ**, cm, km), switchable in Settings.
+- Units: kg, **kcal**, cm, km by default (16 Dec 2026: the user switched the default from kJ to kcal), switchable in Settings. Rough figures are shown rounded to tidy kcal; storage is still kJ.
 - Trophies: metal = how many kinds logged, **separate stickers** = which kinds. The user tried attachments drawn on the trophy, asked for them to be clearer, then chose stickers.
 - Today: **one combined TODAY badge** (trophy + streak), not two badges. Copy escalates per kind: "Better than nothing" → "Even better than nothing" → "Better than most!".
 - Food: **never missing energy**. Rough guesses always store an estimate.
 - Misclicks: fix them in History (tap to edit, swipe to delete, Undo everywhere). Missed days can be backfilled. Editing can move an entry's day/time (15-min steps, not past today); the meal slot isn't changed automatically.
 - Rough-guess examples: Small "A banana or a flat white", Medium "2 eggs on toast and an OJ", Large "Burger, chips and a soft drink", A lot "Half a pizza, a beer, regrets" (`RoughSize.example`).
+- Usuals (chosen from 3 mockups): **Recent | ★ Favourites tabs** over rows with a ☆ each. A food row **logs in one tap**; a workout row **fills in the form** (name + duration) so it can be tweaked. Starring also works in History's edit sheet. Favourites are snapshots, matched by name (trimmed, case-insensitive), A to Z. Only *named* meals (with a note) can be recent or starred.
+- Energy estimate (`data/EnergyEstimate.kt`): Mifflin-St Jeor resting burn × activity factor + goal adjustment (snapped to the stepper grid in the UI), **never below resting burn or 1,200 kcal**. Weight = latest weigh-in. It's only *suggested* ("Use this" in Settings › Daily energy target); the stepper still works. Sex is Female or Male only (the user removed "Rather not say"). Age comes from the year born.
+- Goals (`EnergyGoal`, kcal/day): Lose weight −500, Lose a little −250, Tone up −150, Maintain 0, Just eat better 0, Fuel my training +150, Build muscle +250, Gain weight +500. Floor: resting burn or 1,200 kcal. Activity (`ActivityLevel`): 1.2 / 1.375 / 1.55 / 1.725 / 1.9 ("Full send").
+- Workouts and energy (`data/WorkoutBurn.kt`): burn = (MET − 1) × latest weight × hours (MET by keyword in the name, default 5; no duration = 30 min). The activity level already budgets "usual" exercise (resting × (factor − 1.2)), so a day's workouts **only ever add** what goes beyond that, rounded to 50 kcal ("Only ever add" chosen over "Replace exactly", so logging never lowers the target). No complete profile or no weigh-in = no top-up. Today shows a green "Workout +400" line; rough figures use `formatApproxEnergy` (50 kJ / 10 kcal).
+- Profile nudge: one card on Today ("Want a target that fits you?", Sure / Nah, I'm good), only once something has been logged and the profile is incomplete; either answer dismisses it for good.
 - Widget and reminder: no new dependencies (RemoteViews + AlarmManager, inexact alarms only). Reminder is off by default, at most one a day, only if nothing is logged, and never threatens the streak.
 
 ## Product principles
@@ -69,17 +78,18 @@ These decide every feature and UI question. If a change would break one, flag it
 1. **Logging must never feel like a chore.** Any entry should take a few taps. Rough guesses are one tap.
 2. **Rough data counts, but energy is never missing.** A food entry can be a rough guess ("A lot, idk"), but it always stores an *estimated* energy so the tracker's totals stay meaningful. Partial logs are first-class data, not errors.
 3. **Participation trophies.** Logging *anything* on a day earns that day's trophy 🏆. More kinds logged earns a better metal. Trophies sit on a "trophy shelf", and consecutive days make a streak. Don't attach trophies to hitting targets.
-4. **No guilt.** No red warnings, shaming copy or "you failed" states. Going over the energy target is shown neutrally ("4,800 kJ over", in ink, not red).
+4. **No guilt.** No red warnings, shaming copy or "you failed" states. Going over the energy target is shown neutrally ("1,150 kcal over", in ink, not red).
 5. **Tone: warm and self-deprecating.** Example copy: "Better than nothing", "Participation: excellent.", "The couch is winning. For now." The weight chart's title is "Weigh Better Than Nothing".
 
-## Units and locale: Australian by default
+## Units and locale
 
-- **Defaults:** kilograms (kg) for weight, **kilojoules (kJ)** for food energy, centimetres (cm) for height, kilometres (km) for distance.
+- **Defaults:** kilograms (kg) for weight, **kilocalories (kcal)** for food energy, centimetres (cm) for height, kilometres (km) for distance. (`UnitPreferences.Default`; it was kJ until 16 Dec 2026. A saved unit choice wins over the default.)
 - **Dates:** day before month, e.g. "Tue 15 Dec". Times like "12:30 pm". Weeks start on **Monday**.
 - **Settings let the user switch:** weight kg ↔ lb, energy kJ ↔ kcal, height cm ↔ ft/in, distance km ↔ mi.
-- **Storage:** always store canonical metric values (kg, kJ, cm, km) and convert only when displaying or reading input, so switching units never rewrites data. 1 kcal = 4.184 kJ; 1 kg = 2.20462 lb.
+- **Storage:** always store canonical metric values (kg, **kJ**, cm, km) and convert only when displaying or reading input, so switching units never rewrites data. 1 kcal = 4.184 kJ; 1 kg = 2.20462 lb.
 - **UI copy:** say "Energy" rather than "Calories" in labels. Casual Aussie words are welcome ("Brekkie").
-- The default energy target is 8,700 kJ, the AU food-label reference.
+- The default energy target is **2,000 kcal** (`DEFAULT_ENERGY_TARGET_KJ` = 8,368 kJ), the usual food-label reference. The user's own target on the S10+ is 8,800 kJ (shows as 2,103 kcal) until they step it or tap "Use this".
+- Rounding for display: `snapEnergyKj` (stepper/estimate: 100 kJ / 25 kcal), `formatRoughEnergy` (rough guesses: 100 kJ / 50 kcal), `formatApproxEnergy` (burn, maintenance: 50 kJ / 10 kcal).
 
 ## Tech stack
 
@@ -95,14 +105,16 @@ These decide every feature and UI question. If a change would break one, flag it
 app/src/main/java/com/shaawing/betterthannothing/
   MainActivity.kt, BtnApplication.kt
   data/
-    db/Entities.kt         FoodEntry / WeightEntry / WorkoutEntry, MealSlot, RoughSize
-    db/BtnDatabase.kt      DAO, converters, DB (v2) + MIGRATION_1_2
-    settings/              SettingsRepository (DataStore): units, energy target, theme
+    db/Entities.kt         FoodEntry / WeightEntry / WorkoutEntry / Favourite, MealSlot, RoughSize
+    db/BtnDatabase.kt      DAO, converters, DB (v3) + MIGRATION_1_2, MIGRATION_2_3
+    settings/              SettingsRepository (DataStore): units, energy target, theme, reminder, profile
     AppContainer.kt        manual DI + currentDateFlow()
     LogRepository.kt       log/update/delete/restore, observe windows/today/logged days, sample data
     Models.kt              TodaySummary, ProgressSummary, DayLog, LogKind…
     Summaries.kt           pure builders for Today/Progress (unit-tested)
     History.kt             LogEntry (sealed), HistoryDay, buildHistory()
+    EnergyEstimate.kt      Profile, Sex, ActivityLevel, EnergyGoal, estimateEnergy() (unit-tested)
+    Usuals.kt              Usuals, RecentMeal/RecentWorkout, recent de-dupe, favourite mapping (unit-tested)
     Rewards.kt             streaks, StreakTier, TrophyMetal, all reward/badge copy
     SampleData.kt          two weeks of sample logs (Developer tools, previews)
   ui/
@@ -136,10 +148,12 @@ app/src/main/res/font/     fraunces_extrabold.ttf, dm_sans_{regular,medium,bold}
 ## Data model
 
 - Tables `food_entries`, `weight_entries` and `workout_entries`. Each row has `day` (local date, indexed) and `loggedAt` (Instant).
+- Table `favourites` (v3): a snapshot per starred meal/workout, unique on (`kind`, `key` = lowercased trimmed name); re-starring replaces it. `kind` stores the `LogKind` **name**, so never rename a `LogKind` constant either.
 - Units are canonical: kJ, kg and minutes. **Every food entry has energy.** `RoughSize` Small ~600 / Medium ~2,500 / Large ~4,000 / "A lot, idk" ~5,500 kJ (`UNKNOWN`) stores its estimate with `isEstimate = true`. `FoodEntry.energyKj` is still a nullable column for old data, but nothing writes null any more.
 - `MealSlot` is picked automatically from the time of day, and has a `typicalTime` used for backfills. Enums are stored by **name**: labels and numbers can change, but **never rename an enum constant** without a migration.
 - **Any entity change needs a DB version bump and a migration**, because real user data must never be wiped. Schemas are exported to `app/schemas/` and committed. Every migration gets a case in `MigrationTest` (on-device, `room-testing`). A new version's JSON is generated on the *first* build, so build once before running a new migration test.
   - **v1 → v2** (`MIGRATION_1_2`, data only): old null-energy food entries became "A lot, idk" estimates (5,500 kJ, frozen in the SQL on purpose).
+  - **v2 → v3** (`MIGRATION_2_3`): adds the `favourites` table and its unique index (SQL copied from the exported 3.json).
 - Streaks: `streakAsOf()` counts consecutive logged days over the full history (400-day lookback). An unlogged *today* doesn't break the streak, because the day isn't over.
 - Logging against a date (`LogRepository.logX(…, day = …)`): today means "now". A past day gets a sensible time (food uses its meal's `typicalTime`, so Brekkie 8:00, Lunch 12:30, Snacks 15:00, Dinner 18:30; weigh-in 7:30; workout 17:30).
 
@@ -210,9 +224,10 @@ There are four themes (`ui/theme/Color.kt`, `AppTheme` in `Theme.kt`): **Diner**
 
 - **Today:** date and title (settings icon top right). Then the **TODAY badge**, once anything is logged (see Rewards), or a faded at-risk streak badge. Then the **energy plate card** (per-meal breakdown; replaced by the napping-trophy `NothingYetCard` until something is logged today), weight and workout cards with a sparkline, three quick-log buttons (Food = ketchup, Weight = mustard, Workout = mint), and a dashed hint card. The energy, weight and workout cards are tappable and jump to History.
 - **Quick-log sheet** (`QuickLogSheet`, a ModalBottomSheet):
-  - **Food:** meal chips (auto-picked by time), four *one-tap* rough guesses (Small / Medium / Large / "A lot, idk", the last highlighted as the no-effort option), or a typed number plus an optional note. Every option records energy. Each guess shows `RoughSize.example`. A note typed before tapping a guess is saved with it, and named meals appear in a **Recent · one tap** row (`observeRecentMeals()`, de-duped by note).
+  - **Food:** meal chips (auto-picked by time), four *one-tap* rough guesses (Small / Medium / Large / "A lot, idk", the last highlighted as the no-effort option), or a typed number plus an optional note. Every option records energy. Each guess shows `RoughSize.example`. A note typed before tapping a guess is saved with it, and named meals appear under **Recent | ★ Favourites** (`UsualsSection`, from `observeUsuals()`); a tap logs it again on the selected meal chip.
   - **Weight:** pre-filled with the last weigh-in, ±0.1 steppers.
-  - **Workout:** name (recent names first as chips), optional duration chips. A blank name logs as "Workout".
+  - **Workout:** **Recent | ★ Favourites** rows (a tap fills in name + duration), a name field, starter idea chips (minus any already recent), optional duration chips. A blank name logs as "Workout".
+  - The usuals tab last used is remembered per kind for the app session. The section hides until there's something to show, and in edit mode.
   - Every save buzzes, closes the sheet and offers **Undo**. Typed values are validated (`ENERGY_ENTRY_RANGE_KJ`, `WEIGHT_ENTRY_RANGE_KG`) with a gentle inline message.
   - The same sheet does **edit mode** (`editing = entry` + `EditActions`: prefilled, "When" date/time steppers, Save, "Delete this entry") and **backfill mode** (`forDateLabel`: a "For Mon 14 Dec" pill).
   - Saves from Today run in `viewModelScope`, and results come back as one-shot `LoggedEvent`s over a Channel.
@@ -223,7 +238,7 @@ There are four themes (`ui/theme/Color.kt`, `AppTheme` in `Theme.kt`): **Diner**
 - **Progress:** the "Weigh Better Than Nothing" chart, the trophy shelf (2 rows of 7, `StreakBadge` in the header) with a "Trophy key" card, and average energy and workout-count tiles.
 - **Deep link:** `QuickLogIntent.open(context, kind)` (extra `com.shaawing.betterthannothing.QUICK_LOG` = `LogKind` name) opens Today with that sheet. `MainActivity` is `singleTop`. Used by the widget and the reminder's Food/Weight/Workout actions. Test it with `adb shell am start -n com.shaawing.betterthannothing/.MainActivity --es com.shaawing.betterthannothing.QUICK_LOG Weight`.
 - **Widget:** 4×1 (resizable); status from `buildWidgetStatus()`, re-tinted to the chosen theme on API 31+. Refreshed by an app-scope collector in `BtnApplication`, `onUpdate` (30 min), and an inexact alarm just after midnight.
-- **Settings:** a theme grid, a daily energy target stepper (100 kJ / 25 kcal), a **Reminder** card (`DinerSwitch`, 30-min time stepper, default 7:30 pm), unit pickers, "Reset to Australian defaults", and the **Developer** card: fill sample data, "Sample data, today empty", celebration previews (day 1/4/7/30/100, Silver, Gold), a streak tier showcase, a test reminder, and delete all data (with a confirm). **Debug builds only** (`BuildConfig.DEBUG`).
+- **Settings:** an **About you** card (height typed in cm or ft+in per the unit setting, year born, sex/activity/goal chips; saves as you go), a daily energy target stepper (100 kJ / 25 kcal) with **Your estimate** and **Use this**, a theme grid, a **Reminder** card (`DinerSwitch`, 30-min time stepper, default 7:30 pm), unit pickers, "Reset to defaults", and the **Developer** card: fill sample data, "Sample data, today empty", celebration previews (day 1/4/7/30/100, Silver, Gold), a streak tier showcase, a test reminder, and delete all data (with a confirm). **Debug builds only** (`BuildConfig.DEBUG`).
 
 ## Rewards
 

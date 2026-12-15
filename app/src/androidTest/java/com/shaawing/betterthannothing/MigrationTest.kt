@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.shaawing.betterthannothing.data.db.BtnDatabase
 import com.shaawing.betterthannothing.data.db.MIGRATION_1_2
+import com.shaawing.betterthannothing.data.db.MIGRATION_2_3
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -55,6 +56,32 @@ class MigrationTest {
             assertEquals(0, c.getInt(2))
             assertEquals(true, c.isNull(3))
             assertEquals("pad thai", c.getString(4))
+        }
+    }
+
+    @Test
+    fun v2ToV3AddsFavouritesAndKeepsEveryLog() {
+        helper.createDatabase(dbName, 2).apply {
+            execSQL(
+                "INSERT INTO food_entries (id, day, loggedAt, meal, energyKj, isEstimate, roughSize, note) " +
+                    "VALUES (1, 20000, 0, 'LUNCH', 2000.0, 0, NULL, 'pad thai')",
+            )
+            execSQL("INSERT INTO workout_entries (id, day, loggedAt, name, durationMinutes, note) VALUES (1, 20000, 0, 'Run', 30, NULL)")
+            execSQL("INSERT INTO weight_entries (id, day, loggedAt, weightKg) VALUES (1, 20000, 0, 82.9)")
+            close()
+        }
+
+        // Validates the new table and index against the v3 schema Room expects.
+        val db = helper.runMigrationsAndValidate(dbName, 3, true, MIGRATION_2_3)
+
+        db.query("SELECT (SELECT COUNT(*) FROM food_entries), (SELECT COUNT(*) FROM workout_entries), (SELECT COUNT(*) FROM weight_entries)").use { c ->
+            c.moveToNext()
+            assertEquals(listOf(1, 1, 1), listOf(c.getInt(0), c.getInt(1), c.getInt(2)))
+        }
+        db.execSQL("INSERT INTO favourites (kind, `key`, name, energyKj, isEstimate, starredAt) VALUES ('Food', 'pad thai', 'Pad thai', 2000.0, 0, 0)")
+        db.query("SELECT name FROM favourites").use { c ->
+            c.moveToNext()
+            assertEquals("Pad thai", c.getString(0))
         }
     }
 }

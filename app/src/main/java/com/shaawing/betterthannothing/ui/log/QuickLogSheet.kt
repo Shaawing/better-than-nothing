@@ -1,6 +1,17 @@
 package com.shaawing.betterthannothing.ui.log
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import com.shaawing.betterthannothing.data.RecentWorkout
+import com.shaawing.betterthannothing.data.Usuals
+import com.shaawing.betterthannothing.data.asRecentMeal
+import com.shaawing.betterthannothing.data.asRecentWorkout
+import com.shaawing.betterthannothing.data.favouriteKey
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +68,7 @@ import com.shaawing.betterthannothing.data.db.RoughSize
 import com.shaawing.betterthannothing.ui.components.DinerButton
 import com.shaawing.betterthannothing.ui.components.DinerChip
 import com.shaawing.betterthannothing.ui.components.DinerLabel
+import com.shaawing.betterthannothing.ui.components.DinerSegmented
 import com.shaawing.betterthannothing.ui.components.DinerTextField
 import com.shaawing.betterthannothing.ui.components.ShadowButton
 import com.shaawing.betterthannothing.ui.theme.Diner
@@ -66,6 +78,7 @@ import com.shaawing.betterthannothing.units.UnitPreferences
 import com.shaawing.betterthannothing.units.WEIGHT_ENTRY_RANGE_KG
 import com.shaawing.betterthannothing.units.editableNumber
 import com.shaawing.betterthannothing.units.formatEnergy
+import com.shaawing.betterthannothing.units.formatRoughEnergy
 import com.shaawing.betterthannothing.units.parsePositiveNumber
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -94,6 +107,12 @@ class EditActions(
     val saveWorkout: (name: String, minutes: Int?, at: LocalDateTime?) -> Unit,
 )
 
+/** Starring and unstarring meals and workouts ("Your usuals" and History's edit sheet). */
+class FavouriteActions(
+    val setMeal: (meal: RecentMeal, starred: Boolean) -> Unit,
+    val setWorkout: (workout: RecentWorkout, starred: Boolean) -> Unit,
+)
+
 private val DefaultWorkoutIdeas = listOf("Walk", "Run", "Gym", "Push day", "Pull day", "Legs")
 private val DurationChoices = listOf(15, 30, 45, 60, 90)
 
@@ -103,8 +122,8 @@ fun QuickLogSheet(
     kind: LogKind,
     units: UnitPreferences,
     lastWeightKg: Double?,
-    recentWorkoutNames: List<String>,
-    recentMeals: List<RecentMeal>,
+    /** Recent and starred meals/workouts (shown when logging, used for the star when editing). */
+    usuals: Usuals,
     actions: QuickLogActions,
     onDismiss: () -> Unit,
     /** Set to edit an existing entry instead of logging a new one: fields start filled in. */
@@ -115,6 +134,8 @@ fun QuickLogSheet(
     onDelete: (() -> Unit)? = null,
     /** Backfilling from History: shown under the title, e.g. "For Mon 14 Dec". */
     forDateLabel: String? = null,
+    /** Star/unstar; null hides the stars. */
+    favourites: FavouriteActions? = null,
 ) {
     val c = Diner.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -171,10 +192,11 @@ fun QuickLogSheet(
             }
             // Edit mode: "When" sits right under the title, above Save.
             val header: @Composable () -> Unit = {
+                if (favourites != null) EditFavouriteToggle(editing, usuals, favourites)
                 whenAt?.let(LocalDateTime::parse)?.let { current -> WhenSection(current) { whenAt = it.toString() } }
             }
             when (kind) {
-                LogKind.Food -> FoodContent(units, (editing as? LogEntry.Food)?.entry, recentMeals, header) { kj, rough, meal, note ->
+                LogKind.Food -> FoodContent(units, (editing as? LogEntry.Food)?.entry, usuals, favourites, header) { kj, rough, meal, note ->
                     done { if (editActions != null && editing != null) editActions.saveFood(kj, rough, meal, note, newAt) else actions.logFood(kj, rough, meal, note) }
                 }
                 LogKind.Weight -> {
@@ -183,7 +205,7 @@ fun QuickLogSheet(
                         done { if (editActions != null && editing != null) editActions.saveWeight(kg, newAt) else actions.logWeight(kg) }
                     }
                 }
-                LogKind.Workout -> WorkoutContent(recentWorkoutNames, (editing as? LogEntry.Workout)?.entry, header) { name, minutes ->
+                LogKind.Workout -> WorkoutContent(usuals, favourites, (editing as? LogEntry.Workout)?.entry, header) { name, minutes ->
                     done { if (editActions != null && editing != null) editActions.saveWorkout(name, minutes, newAt) else actions.logWorkout(name, minutes) }
                 }
             }
@@ -207,7 +229,8 @@ fun QuickLogSheet(
 private fun FoodContent(
     units: UnitPreferences,
     initial: FoodEntry?,
-    recentMeals: List<RecentMeal>,
+    usuals: Usuals,
+    favourites: FavouriteActions?,
     header: @Composable () -> Unit,
     onLog: (energyKj: Double?, rough: RoughSize?, meal: MealSlot, note: String?) -> Unit,
 ) {
@@ -246,19 +269,24 @@ private fun FoodContent(
         }
     }
 
-    if (!isEdit && recentMeals.isNotEmpty()) {
-        DinerLabel("Recent · one tap")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            recentMeals.forEach { m ->
-                val name = if (m.note.length > 22) m.note.take(21).trimEnd() + "…" else m.note
-                DinerChip(
-                    "$name · ${formatEnergy(m.energyKj, energyUnit)} ${energyUnit.symbol}",
-                    selected = false,
-                    // Same energy, guess flag and size as before, on the meal chip picked above.
-                    onClick = { if (m.isEstimate && m.roughSize != null) onLog(null, m.roughSize, meal, m.note) else onLog(m.energyKj, null, meal, m.note) },
-                )
-            }
-        }
+    if (!isEdit) {
+        // One tap logs it again: same energy, guess flag and size, on the meal chip picked above.
+        fun logMeal(m: RecentMeal) =
+            if (m.isEstimate && m.roughSize != null) onLog(null, m.roughSize, meal, m.note) else onLog(m.energyKj, null, meal, m.note)
+        UsualsSection(
+            kind = LogKind.Food,
+            recent = usuals.recentMeals,
+            favourites = usuals.favouriteMeals,
+            hint = "One tap",
+            emptyRecent = "Meals you log with a note show up here.",
+            emptyFavourites = "Nothing starred yet. Tap ☆ on a recent meal to keep it here.",
+            title = { it.note },
+            detail = { (if (it.isEstimate) "~${formatRoughEnergy(it.energyKj, energyUnit)}" else formatEnergy(it.energyKj, energyUnit)) + " ${energyUnit.symbol}" },
+            pickLabel = "Log it",
+            isFavourite = usuals::isFavourite,
+            onPick = ::logMeal,
+            onStar = favourites?.setMeal,
+        )
     }
 
     DinerLabel("Quick guess · one tap")
@@ -283,7 +311,7 @@ private fun FoodContent(
                             val muted = if (lazyOption) c.onAccent else c.textBodyMuted
                             Text(size.label, style = t.bodyStrong, color = ink)
                             Text(
-                                "~${formatEnergy(estimate, energyUnit)} ${energyUnit.symbol}",
+                                "~${formatRoughEnergy(estimate, energyUnit)} ${energyUnit.symbol}",
                                 style = t.captionStrong,
                                 color = ink,
                             )
@@ -301,7 +329,7 @@ private fun FoodContent(
             value = amount,
             onValueChange = { amount = it; showError = false },
             label = "Energy in ${energyUnit.symbol}",
-            placeholder = initial?.energyKj?.takeIf { initial.isEstimate }?.let { "~${formatEnergy(it, energyUnit)}" }
+            placeholder = initial?.energyKj?.takeIf { initial.isEstimate }?.let { "~${formatRoughEnergy(it, energyUnit)}" }
                 ?: if (isEdit && initial?.energyKj == null) "?" else "0",
             suffix = energyUnit.symbol,
             textStyle = t.number,
@@ -471,20 +499,51 @@ private fun RoundStepButton(symbol: String, description: String, onClick: () -> 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun WorkoutContent(recentNames: List<String>, initial: WorkoutEntry?, header: @Composable () -> Unit, onLog: (name: String, minutes: Int?) -> Unit) {
+private fun WorkoutContent(
+    usuals: Usuals,
+    favourites: FavouriteActions?,
+    initial: WorkoutEntry?,
+    header: @Composable () -> Unit,
+    onLog: (name: String, minutes: Int?) -> Unit,
+) {
     val c = Diner.colors
     val t = Diner.type
     val isEdit = initial != null
     var name by rememberSaveable { mutableStateOf(initial?.name ?: "") }
     var minutes by rememberSaveable { mutableStateOf(initial?.durationMinutes) }
-    // Keep an odd duration (e.g. 40) choosable when editing.
-    val durations = remember { (DurationChoices + listOfNotNull(initial?.durationMinutes)).distinct().sorted() }
-    val ideas = remember(recentNames) {
-        (recentNames + DefaultWorkoutIdeas).distinctBy { it.lowercase() }.take(8)
+    val haptics = LocalHapticFeedback.current
+    // Keep an odd duration (e.g. 40, from editing or a past workout) choosable.
+    val durations = (DurationChoices + listOfNotNull(initial?.durationMinutes, minutes)).distinct().sorted()
+    // Starter ideas, minus any already in the Recent list.
+    val ideas = remember(usuals.recentWorkouts) {
+        DefaultWorkoutIdeas.filterNot { idea -> usuals.recentWorkouts.any { it.key == favouriteKey(idea) } }
     }
 
     Text(if (isEdit) "Edit workout" else "Log workout", style = t.sectionTitle.copy(fontSize = 24.sp, lineHeight = 30.sp), color = c.ink)
     header()
+
+    if (!isEdit) {
+        // A past workout fills in the form, so it can be tweaked before logging.
+        UsualsSection(
+            kind = LogKind.Workout,
+            recent = usuals.recentWorkouts,
+            favourites = usuals.favouriteWorkouts,
+            hint = "Tap to fill in",
+            emptyRecent = "Workouts you log show up here.",
+            emptyFavourites = "Nothing starred yet. Tap ☆ on a recent workout to keep it here.",
+            title = { it.name },
+            detail = { w -> w.durationMinutes?.let { "$it min" } },
+            pickLabel = "Fill in",
+            isFavourite = usuals::isFavourite,
+            isSelected = { it.key == favouriteKey(name) && it.durationMinutes == minutes },
+            onPick = { w ->
+                name = w.name
+                minutes = w.durationMinutes
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            },
+            onStar = favourites?.setWorkout,
+        )
+    }
 
     DinerTextField(
         value = name,
@@ -520,4 +579,161 @@ private fun WorkoutContent(recentNames: List<String>, initial: WorkoutEntry?, he
         contentColor = c.onAccent,
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+// ---------------------------------------------------------------- Your usuals (recent + favourites)
+
+private enum class UsualsTab(val label: String) { Recent("Recent"), Favourites("★ Favourites") }
+
+/** The tab last used per kind, so the sheet reopens where you left it (for this app session). */
+private val lastUsualsTab = mutableMapOf<LogKind, UsualsTab>()
+
+/**
+ * "Recent | ★ Favourites" over a list of past meals or workouts. Tapping a row picks it
+ * ([onPick]); the ☆ on each row stars or unstars it. Hidden until there's something to show.
+ */
+@Composable
+private fun <T> UsualsSection(
+    kind: LogKind,
+    recent: List<T>,
+    favourites: List<T>,
+    hint: String,
+    emptyRecent: String,
+    emptyFavourites: String,
+    title: (T) -> String,
+    detail: (T) -> String?,
+    /** Accessibility label for a row tap, e.g. "Log it". */
+    pickLabel: String,
+    isFavourite: (T) -> Boolean,
+    onPick: (T) -> Unit,
+    onStar: ((T, Boolean) -> Unit)?,
+    isSelected: (T) -> Boolean = { false },
+) {
+    if (recent.isEmpty() && favourites.isEmpty()) return
+    val c = Diner.colors
+    val t = Diner.type
+    var tab by rememberSaveable { mutableStateOf(lastUsualsTab[kind] ?: UsualsTab.Recent) }
+    val items = if (tab == UsualsTab.Recent) recent else favourites
+
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        DinerSegmented(
+            options = UsualsTab.entries.map { it to it.label },
+            selected = tab,
+            onSelect = { tab = it; lastUsualsTab[kind] = it },
+            segmentWidth = 116.dp,
+        )
+        Text(hint, style = t.caption, color = c.textMuted, textAlign = TextAlign.End, modifier = Modifier.padding(start = 8.dp))
+    }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(c.surface)
+            .border(DinerDimens.outline, c.ink, RoundedCornerShape(20.dp)),
+    ) {
+        if (items.isEmpty()) {
+            Text(
+                if (tab == UsualsTab.Recent) emptyRecent else emptyFavourites,
+                style = t.bodySmall,
+                color = c.textBodyMuted,
+                modifier = Modifier.padding(16.dp),
+            )
+        }
+        items.forEachIndexed { index, item ->
+            if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.track))
+            val selected = isSelected(item)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .background(if (selected) c.mustard else Color.Transparent),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 52.dp)
+                        .clickable(onClickLabel = pickLabel) { onPick(item) }
+                        .padding(start = 16.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val ink = if (selected) c.onAccent else c.ink
+                    Text(title(item), style = t.bodyStrong, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    detail(item)?.let {
+                        Text(it, style = t.body, color = if (selected) c.onAccent else c.textBodyMuted, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
+                if (onStar != null) {
+                    val starred = isFavourite(item)
+                    StarButton(starred, title(item), onDark = selected) { onStar(item, !starred) }
+                }
+            }
+        }
+    }
+}
+
+/** ☆ / ★ toggle, 48dp. The filled star is mustard with an ink outline (both icons drawn). */
+@Composable
+private fun StarButton(starred: Boolean, name: String, onDark: Boolean = false, onToggle: () -> Unit) {
+    val c = Diner.colors
+    val haptics = LocalHapticFeedback.current
+    Box(
+        Modifier
+            .size(48.dp)
+            .toggleable(value = starred, role = Role.Checkbox) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onToggle()
+            }
+            .semantics { contentDescription = "Favourite: $name" },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (starred) Icon(painterResource(R.drawable.ic_star_filled), null, tint = if (onDark) c.surface else c.mustard, modifier = Modifier.size(22.dp))
+        Icon(
+            painterResource(R.drawable.ic_star),
+            null,
+            tint = when {
+                onDark -> c.onAccent
+                starred -> c.ink
+                else -> c.textMuted
+            },
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
+/** Edit mode: star the entry being edited (named meals and workouts only). */
+@Composable
+private fun EditFavouriteToggle(editing: LogEntry?, usuals: Usuals, favourites: FavouriteActions) {
+    val (starred, toggle) = when (editing) {
+        is LogEntry.Food -> editing.entry.asRecentMeal()?.let { m -> usuals.isFavourite(m) to { on: Boolean -> favourites.setMeal(m, on) } }
+        is LogEntry.Workout -> editing.entry.asRecentWorkout()?.let { w -> usuals.isFavourite(w) to { on: Boolean -> favourites.setWorkout(w, on) } }
+        else -> null
+    } ?: return
+    val c = Diner.colors
+    val haptics = LocalHapticFeedback.current
+    Row(
+        Modifier
+            .heightIn(min = 44.dp)
+            .clip(CircleShape)
+            .background(if (starred) c.mustard else c.surface)
+            .border(DinerDimens.outline, c.ink, CircleShape)
+            .toggleable(value = starred, role = Role.Switch) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                toggle(it)
+            }
+            .padding(start = 10.dp, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (starred) Icon(painterResource(R.drawable.ic_star_filled), null, tint = c.surface, modifier = Modifier.size(20.dp))
+            Icon(painterResource(R.drawable.ic_star), null, tint = if (starred) c.onAccent else c.ink, modifier = Modifier.size(20.dp))
+        }
+        Text(
+            if (starred) "In your favourites" else "Add to favourites",
+            style = Diner.type.bodyStrong,
+            color = if (starred) c.onAccent else c.ink,
+        )
+    }
 }

@@ -57,6 +57,8 @@ import java.time.LocalDate
 import com.shaawing.betterthannothing.ui.components.TodayBadge
 import com.shaawing.betterthannothing.ui.components.DashedHintCard
 import com.shaawing.betterthannothing.ui.components.DinerCard
+import androidx.compose.material3.TextButton
+import com.shaawing.betterthannothing.ui.components.DinerButton
 import com.shaawing.betterthannothing.ui.components.DinerLabel
 import com.shaawing.betterthannothing.ui.components.EnergyPlate
 import com.shaawing.betterthannothing.ui.components.QuickLogButton
@@ -67,6 +69,7 @@ import com.shaawing.betterthannothing.ui.theme.DinerDimens
 import com.shaawing.betterthannothing.units.UnitPreferences
 import com.shaawing.betterthannothing.units.formatDayHeader
 import com.shaawing.betterthannothing.units.formatEnergy
+import com.shaawing.betterthannothing.units.formatApproxEnergy
 import com.shaawing.betterthannothing.units.formatWeight
 import com.shaawing.betterthannothing.units.formatWeightDelta
 
@@ -81,6 +84,10 @@ fun TodayScreen(
     onOpenHistory: () -> Unit = {},
     /** Increments on every successful log; drives the badge wiggle. */
     logPulse: Int = 0,
+    /** Shown once: offer to set up "About you" for a personal energy target. */
+    showProfileNudge: Boolean = false,
+    /** true = "Sure" (go to Settings), false = "Nah". Either way it's not shown again. */
+    onProfileNudge: (setUp: Boolean) -> Unit = {},
 ) {
     val c = Diner.colors
     val t = Diner.type
@@ -204,7 +211,7 @@ fun TodayScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = workoutSubtitle(workout),
+                    text = workoutSubtitle(workout, units.energy),
                     style = t.captionStrong.copy(fontWeight = t.caption.fontWeight),
                     color = c.textMuted,
                 )
@@ -219,6 +226,8 @@ fun TodayScreen(
                 QuickLogButton("Workout", R.drawable.ic_dumbbell, c.mint, c.onAccent, { onLog(LogKind.Workout) }, Modifier.weight(1f))
             }
         }
+
+        if (showProfileNudge) ProfileNudgeCard(onProfileNudge)
 
         DashedHintCard(
             text = "Rough guesses count. Log “ate a lot, idk” and today’s trophy is still yours.",
@@ -267,6 +276,13 @@ private fun EnergyCard(summary: TodaySummary, units: UnitPreferences, onOpenHist
                             Text(mealEnergyText(meal, unit), style = t.bodySmall.copy(fontWeight = t.bodyStrong.fontWeight), color = c.ink)
                         }
                     }
+                    if (summary.workoutBonusKj > 0) {
+                        // A bigger-than-usual workout day tops up the target (never lowers it).
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Workout", style = t.bodySmall, color = c.mintStrong)
+                            Text("+${formatEnergy(summary.workoutBonusKj, unit)}", style = t.bodySmall.copy(fontWeight = t.bodyStrong.fontWeight), color = c.mintStrong)
+                        }
+                    }
                 }
             }
         }
@@ -280,11 +296,12 @@ private fun mealEnergyText(meal: MealTotal, unit: EnergyUnit): String = when {
     else -> formatEnergy(meal.energyKj, unit)
 }
 
-private fun workoutSubtitle(workout: WorkoutSummary?): String {
+private fun workoutSubtitle(workout: WorkoutSummary?, unit: EnergyUnit): String {
     if (workout == null) return "Counts if you say so"
     val parts = buildList {
         if (workout.count > 1) add("${workout.count} workouts")
         workout.totalMinutes?.let { add("$it min") }
+        workout.burnedKj?.let { add("~${formatApproxEnergy(it, unit)} ${unit.symbol}") }
     }
     return parts.joinToString(" · ").ifEmpty { "Done. Nice." }
 }
@@ -307,5 +324,26 @@ private fun TodayEmptyPreview() {
             onLog = {},
             onOpenSettings = {},
         )
+    }
+}
+
+/** One-time offer of a personal energy target. Easy to say no to. */
+@Composable
+private fun ProfileNudgeCard(onAnswer: (setUp: Boolean) -> Unit) {
+    val c = Diner.colors
+    val t = Diner.type
+    DinerCard(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Want a target that fits you?", style = t.cardTitle, color = c.ink)
+        Text(
+            "Height, age and a couple of taps, and we'll estimate your daily energy. Thirty seconds, tops.",
+            style = t.bodySmall,
+            color = c.textBodyMuted,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DinerButton("Sure", onClick = { onAnswer(true) }, container = c.mustard, contentColor = c.onAccent, modifier = Modifier.weight(1f))
+            TextButton(onClick = { onAnswer(false) }, modifier = Modifier.weight(1f)) {
+                Text("Nah, I'm good", style = t.bodyStrong, color = c.ink)
+            }
+        }
     }
 }

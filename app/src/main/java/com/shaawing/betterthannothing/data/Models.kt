@@ -19,10 +19,13 @@ data class WorkoutSummary(
     /** Total minutes across today's workouts, or null if none had a duration. */
     val totalMinutes: Int?,
     val count: Int,
+    /** Rough energy burned by today's workouts (above resting); null without a weigh-in. */
+    val burnedKj: Double? = null,
 )
 
 data class TodaySummary(
     val date: LocalDate,
+    /** Today's target: the set target plus [workoutBonusKj]. */
     val targetKj: Double,
     val meals: List<MealTotal>,
     /** Latest weigh-in, which may be from an earlier day. */
@@ -36,6 +39,8 @@ data class TodaySummary(
     val streak: Int,
     /** Which kinds of thing were logged today: decides the trophy's look. */
     val loggedKinds: Set<LogKind> = emptySet(),
+    /** Added to the target for workouts beyond the activity level's usual exercise (0 if none). */
+    val workoutBonusKj: Double = 0.0,
 ) {
     /** Any log at all earns today's participation trophy. */
     val anythingLogged: Boolean get() = loggedKinds.isNotEmpty()

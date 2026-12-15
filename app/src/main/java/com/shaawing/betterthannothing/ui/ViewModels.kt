@@ -19,6 +19,9 @@ import com.shaawing.betterthannothing.data.settings.UserSettings
 import com.shaawing.betterthannothing.units.UnitPreferences
 import com.shaawing.betterthannothing.data.HistoryDay
 import com.shaawing.betterthannothing.data.RecentMeal
+import com.shaawing.betterthannothing.data.RecentWorkout
+import com.shaawing.betterthannothing.data.Usuals
+import com.shaawing.betterthannothing.data.Profile
 import java.time.LocalDateTime
 import java.time.ZoneId
 import com.shaawing.betterthannothing.data.LogEntry
@@ -51,8 +54,9 @@ private val WhileVisible = SharingStarted.WhileSubscribed(5_000)
 data class TodayUiState(
     val summary: TodaySummary,
     val units: UnitPreferences,
-    val recentWorkoutNames: List<String>,
-    val recentMeals: List<RecentMeal>,
+    val usuals: Usuals,
+    /** The one-time "Want a target that fits you?" card. */
+    val showProfileNudge: Boolean = false,
 )
 
 /** A just-saved entry, for the celebration/snackbar (and its Undo). */
@@ -96,15 +100,24 @@ private fun pastLoggedEvent(kind: LogKind, id: Long) = LoggedEvent(
 private fun LocalDateTime.toInstantInSystemZone() = atZone(ZoneId.systemDefault()).toInstant()
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class TodayViewModel(private val logs: LogRepository, settings: SettingsRepository) : ViewModel() {
+class TodayViewModel(private val logs: LogRepository, private val settings: SettingsRepository) : ViewModel() {
     val state: StateFlow<TodayUiState?> =
         combine(
             currentDateFlow().flatMapLatest { date -> logs.observeToday(date) },
             settings.settings,
-            logs.observeRecentWorkoutNames(),
-            logs.observeRecentMeals(),
-        ) { data, s, recent, meals -> TodayUiState(buildTodaySummary(data, s.energyTargetKj), s.units, recent, meals) }
+            logs.observeUsuals(),
+        ) { data, s, usuals ->
+            TodayUiState(
+                summary = buildTodaySummary(data, s.energyTargetKj, s.profile),
+                units = s.units,
+                usuals = usuals,
+                // Only once they've logged something, so it never gets between a new user and their first trophy.
+                showProfileNudge = !s.profile.isComplete && !s.profileNudgeDismissed && data.loggedDays.isNotEmpty(),
+            )
+        }
             .stateIn(viewModelScope, WhileVisible, null)
+
+    fun dismissProfileNudge() = viewModelScope.launch { settings.dismissProfileNudge() }
 
     private val _events = Channel<LoggedEvent>(Channel.BUFFERED)
     val events: Flow<LoggedEvent> = _events.receiveAsFlow()
@@ -117,6 +130,9 @@ class TodayViewModel(private val logs: LogRepository, settings: SettingsReposito
     fun logWorkout(name: String, minutes: Int?) = save(LogKind.Workout) { logs.logWorkout(name, minutes) }
 
     fun undo(event: LoggedEvent) = viewModelScope.launch { logs.delete(event.kind, event.id) }
+
+    fun setFavourite(meal: RecentMeal, starred: Boolean) = viewModelScope.launch { logs.setFavourite(meal, starred) }
+    fun setFavourite(workout: RecentWorkout, starred: Boolean) = viewModelScope.launch { logs.setFavourite(workout, starred) }
 
     // viewModelScope, so a save finishes even if the screen goes away mid-write.
     private fun save(kind: LogKind, insert: suspend () -> Long) = viewModelScope.launch {
@@ -160,8 +176,7 @@ data class HistoryUiState(
     val days: List<HistoryDay>,
     val today: LocalDate,
     val units: UnitPreferences,
-    val recentWorkoutNames: List<String>,
-    val recentMeals: List<RecentMeal>,
+    val usuals: Usuals,
     /** Today's summary, so logging for today from History can celebrate like Today does. */
     val todaySummary: TodaySummary,
 )
@@ -178,10 +193,9 @@ class HistoryViewModel(private val logs: LogRepository, settings: SettingsReposi
                 ) { window, todayData -> Triple(today, buildHistory(window, today), todayData) }
             },
             settings.settings,
-            logs.observeRecentWorkoutNames(),
-            logs.observeRecentMeals(),
-        ) { (today, days, todayData), s, recent, meals ->
-            HistoryUiState(days, today, s.units, recent, meals, buildTodaySummary(todayData, s.energyTargetKj))
+            logs.observeUsuals(),
+        ) { (today, days, todayData), s, usuals ->
+            HistoryUiState(days, today, s.units, usuals, buildTodaySummary(todayData, s.energyTargetKj, s.profile))
         }
             .stateIn(viewModelScope, WhileVisible, null)
 
@@ -207,6 +221,9 @@ class HistoryViewModel(private val logs: LogRepository, settings: SettingsReposi
         }
 
     fun undo(event: LoggedEvent) = viewModelScope.launch { logs.delete(event.kind, event.id) }
+
+    fun setFavourite(meal: RecentMeal, starred: Boolean) = viewModelScope.launch { logs.setFavourite(meal, starred) }
+    fun setFavourite(workout: RecentWorkout, starred: Boolean) = viewModelScope.launch { logs.setFavourite(workout, starred) }
 
     fun delete(entry: LogEntry) = viewModelScope.launch { logs.delete(entry) }
     fun restore(entry: LogEntry) = viewModelScope.launch { logs.restore(entry) }
@@ -277,11 +294,17 @@ class AppViewModel(private val settingsRepo: SettingsRepository) : ViewModel() {
     }
 }
 
+data class SettingsUiState(val settings: UserSettings, val latestWeightKg: Double?)
+
 class SettingsViewModel(
     private val logs: LogRepository,
     private val settingsRepo: SettingsRepository,
 ) : ViewModel() {
-    val state: StateFlow<UserSettings?> = settingsRepo.settings.stateIn(viewModelScope, WhileVisible, null)
+    val state: StateFlow<SettingsUiState?> =
+        combine(settingsRepo.settings, logs.observeLatestWeightKg()) { s, kg -> SettingsUiState(s, kg) }
+            .stateIn(viewModelScope, WhileVisible, null)
+
+    fun setProfile(profile: Profile) = viewModelScope.launch { settingsRepo.setProfile(profile) }
 
     fun setUnits(units: UnitPreferences) = viewModelScope.launch { settingsRepo.setUnits(units) }
     fun setEnergyTarget(kj: Double) = viewModelScope.launch { settingsRepo.setEnergyTarget(kj) }

@@ -38,8 +38,8 @@ data class TodayData(
 /** How far back streaks are counted. */
 const val STREAK_LOOKBACK_DAYS = 400L
 
-/** How many named food entries to scan when de-duplicating recent meals. */
-private const val RECENT_MEALS_SCAN = 80
+/** How many entries to scan when de-duplicating recent meals and workouts. */
+private const val RECENT_SCAN = 80
 
 class LogRepository(
     private val db: BtnDatabase,
@@ -145,11 +145,30 @@ class LogRepository(
         }
     }
 
-    fun observeRecentWorkoutNames(limit: Int = 6): Flow<List<String>> = dao.recentWorkoutNames(limit)
+    /** The most recent weigh-in, however old (for the energy estimate). */
+    fun observeLatestWeightKg(): Flow<Double?> =
+        dao.recentWeights(upTo = LocalDate.now(clock), limit = 1).map { it.firstOrNull()?.weightKg }
 
-    /** Recent distinct named meals (newest first), for one-tap repeats. */
-    fun observeRecentMeals(limit: Int = RECENT_MEALS_LIMIT): Flow<List<RecentMeal>> =
-        dao.recentFoodWithNotes(RECENT_MEALS_SCAN).map { recentMeals(it, limit) }
+    // --- Your usuals (recent + starred meals and workouts) ---
+
+    fun observeUsuals(): Flow<Usuals> =
+        combine(
+            dao.recentFoodWithNotes(RECENT_SCAN).map { recentMeals(it) },
+            dao.favourites(LogKind.Food.name).map { list -> list.mapNotNull { it.toMeal() } },
+            dao.recentWorkouts(RECENT_SCAN).map { recentWorkouts(it) },
+            dao.favourites(LogKind.Workout.name).map { list -> list.map { it.toWorkout() } },
+        ) { recentMeals, favouriteMeals, recentWorkouts, favouriteWorkouts ->
+            Usuals(recentMeals, favouriteMeals, recentWorkouts, favouriteWorkouts)
+        }
+
+    /** Stars (snapshotting its values) or unstars a meal, matched by name. */
+    suspend fun setFavourite(meal: RecentMeal, starred: Boolean) =
+        if (starred) dao.upsertFavourite(meal.toFavourite(Instant.now(clock)))
+        else dao.deleteFavourite(LogKind.Food.name, meal.key)
+
+    suspend fun setFavourite(workout: RecentWorkout, starred: Boolean) =
+        if (starred) dao.upsertFavourite(workout.toFavourite(Instant.now(clock)))
+        else dao.deleteFavourite(LogKind.Workout.name, workout.key)
 
     // --- Maintenance (Settings › Developer) ---
 

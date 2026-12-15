@@ -6,6 +6,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.shaawing.betterthannothing.data.LogEntry
 import com.shaawing.betterthannothing.data.LogKind
 import com.shaawing.betterthannothing.data.LogRepository
+import com.shaawing.betterthannothing.data.RecentMeal
+import com.shaawing.betterthannothing.data.RecentWorkout
 import com.shaawing.betterthannothing.data.db.BtnDatabase
 import com.shaawing.betterthannothing.data.db.MealSlot
 import com.shaawing.betterthannothing.data.db.RoughSize
@@ -122,12 +124,34 @@ class LogRepositoryTest {
     }
 
     @Test
-    fun recentWorkoutNamesAreDistinctAndNewestFirst() = runTest {
-        repoAt(hour = 7).logWorkout("Run")
-        repoAt(hour = 9).logWorkout("Legs")
-        repoAt(hour = 18).logWorkout("Run")
+    fun recentWorkoutsAreDistinctAndNewestFirst() = runTest {
+        repoAt(hour = 7).logWorkout("Run", 30)
+        repoAt(hour = 9).logWorkout("Legs", 45)
+        repoAt(hour = 18).logWorkout("Run", 20)
 
-        assertEquals(listOf("Run", "Legs"), repoAt(hour = 19).observeRecentWorkoutNames().first())
+        val recent = repoAt(hour = 19).observeUsuals().first().recentWorkouts
+        assertEquals(listOf(RecentWorkout("Run", 20), RecentWorkout("Legs", 45)), recent)
+    }
+
+    @Test
+    fun favouritesStarReplaceAndUnstar() = runTest {
+        val repo = repoAt(hour = 12)
+        repo.setFavourite(RecentMeal("Pad thai", 3_000.0, false, null), starred = true)
+        repo.setFavourite(RecentMeal("Laksa", 3_200.0, false, null), starred = true)
+        // Starring the same name again replaces the snapshot rather than duplicating it.
+        repo.setFavourite(RecentMeal("pad THAI", 3_400.0, false, null), starred = true)
+        repo.setFavourite(RecentWorkout("Run", 30), starred = true)
+
+        var usuals = repo.observeUsuals().first()
+        assertEquals(listOf("Laksa", "pad THAI"), usuals.favouriteMeals.map { it.note }) // A to Z
+        assertEquals(3_400.0, usuals.favouriteMeals[1].energyKj, 0.0)
+        assertEquals(listOf(RecentWorkout("Run", 30)), usuals.favouriteWorkouts)
+
+        repo.setFavourite(RecentMeal("Pad Thai", 0.0, false, null), starred = false)
+        repo.setFavourite(RecentWorkout("run", null), starred = false)
+        usuals = repo.observeUsuals().first()
+        assertEquals(listOf("Laksa"), usuals.favouriteMeals.map { it.note })
+        assertTrue(usuals.favouriteWorkouts.isEmpty())
     }
 
     @Test
@@ -137,7 +161,7 @@ class LogRepositoryTest {
         repoAt(hour = 9).logFood(900.0) // no note: never a recent meal
         repoAt(hour = 12).logFood(2_300.0, note = " eggs on toast ")
 
-        val meals = repoAt(hour = 19).observeRecentMeals().first()
+        val meals = repoAt(hour = 19).observeUsuals().first().recentMeals
         assertEquals(listOf("eggs on toast", "Toasted sandwich"), meals.map { it.note })
         assertEquals(2_300.0, meals[0].energyKj, 0.0)
         assertTrue(meals[1].isEstimate)

@@ -68,6 +68,31 @@ import com.shaawing.betterthannothing.units.UnitPreferences
 import com.shaawing.betterthannothing.units.WeightUnit
 import com.shaawing.betterthannothing.units.formatEnergy
 import kotlin.math.roundToInt
+import kotlin.math.abs
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import com.shaawing.betterthannothing.data.ActivityLevel
+import com.shaawing.betterthannothing.data.EnergyGoal
+import com.shaawing.betterthannothing.data.HEIGHT_RANGE_CM
+import com.shaawing.betterthannothing.data.MAX_AGE
+import com.shaawing.betterthannothing.data.MIN_AGE
+import com.shaawing.betterthannothing.data.Profile
+import com.shaawing.betterthannothing.data.Sex
+import com.shaawing.betterthannothing.data.estimateEnergy
+import com.shaawing.betterthannothing.ui.components.DinerButton
+import com.shaawing.betterthannothing.ui.components.DinerTextField
+import com.shaawing.betterthannothing.units.cmToFeetInches
+import com.shaawing.betterthannothing.units.feetInchesToCm
+import com.shaawing.betterthannothing.units.formatHeight
+import com.shaawing.betterthannothing.units.formatApproxEnergy
+import com.shaawing.betterthannothing.units.snapEnergyKj
+import com.shaawing.betterthannothing.data.settings.DEFAULT_ENERGY_TARGET_KJ
+import com.shaawing.betterthannothing.units.formatWeight
 
 private enum class PendingAction { FillSample, FillSampleTodayEmpty, DeleteAll }
 
@@ -80,6 +105,9 @@ sealed interface CelebrationPreview {
 @Composable
 fun SettingsScreen(
     settings: UserSettings,
+    /** Latest weigh-in, for the energy estimate. */
+    latestWeightKg: Double?,
+    onProfileChange: (Profile) -> Unit,
     onUnitsChange: (UnitPreferences) -> Unit,
     onEnergyTargetChange: (Double) -> Unit,
     onFillWithSampleData: (includeToday: Boolean) -> Unit,
@@ -111,21 +139,24 @@ fun SettingsScreen(
             Text("Settings", style = t.screenTitle, color = c.ink)
         }
 
+        AboutYouCard(settings.profile, units.height, onProfileChange)
+
+        DinerCard(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Daily energy target", style = t.cardTitle, color = c.ink)
+            EnergyTargetStepper(settings.energyTargetKj, units.energy, onEnergyTargetChange)
+            EstimateBlock(settings.profile, latestWeightKg, settings.energyTargetKj, units, onUse = onEnergyTargetChange)
+            Text(
+                "${formatEnergy(DEFAULT_ENERGY_TARGET_KJ, units.energy)} ${units.energy.symbol} is the usual food-label reference. Going over is fine. It's a guide, not a rule.",
+                style = t.bodySmall,
+                color = c.textBodyMuted,
+            )
+        }
+
         DinerCard(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Theme", style = t.cardTitle, color = c.ink)
             ThemeGrid(
                 selected = AppTheme.fromName(settings.themeName) ?: AppTheme.Default,
                 onSelect = onThemeChange,
-            )
-        }
-
-        DinerCard(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Daily energy target", style = t.cardTitle, color = c.ink)
-            EnergyTargetStepper(settings.energyTargetKj, units.energy, onEnergyTargetChange)
-            Text(
-                "8,700 kJ is the average-adult reference on Aussie food labels. Going over is fine. It's a guide, not a rule.",
-                style = t.bodySmall,
-                color = c.textBodyMuted,
             )
         }
 
@@ -138,13 +169,13 @@ fun SettingsScreen(
             UnitRow("Height", HeightUnit.entries.map { it to it.symbol }, units.height) { onUnitsChange(units.copy(height = it)) }
             UnitRow("Distance", DistanceUnit.entries.map { it to it.symbol }, units.distance) { onUnitsChange(units.copy(distance = it)) }
             Text(
-                "Defaults are Australian standard. Everything is stored in metric, so switching never changes your data.",
+                "Everything is stored in metric, so switching never changes your data.",
                 style = t.bodySmall,
                 color = c.textBodyMuted,
             )
-            if (units != UnitPreferences.AustralianDefault) {
-                TextButton(onClick = { onUnitsChange(UnitPreferences.AustralianDefault) }) {
-                    Text("Reset to Australian defaults", style = t.bodyStrong, color = c.ketchupStrong)
+            if (units != UnitPreferences.Default) {
+                TextButton(onClick = { onUnitsChange(UnitPreferences.Default) }) {
+                    Text("Reset to defaults", style = t.bodyStrong, color = c.ketchupStrong)
                 }
             }
         }
@@ -341,5 +372,169 @@ private fun <T> UnitRow(label: String, options: List<Pair<T, String>>, selected:
     ) {
         Text(label, style = Diner.type.body, color = Diner.colors.ink)
         DinerSegmented(options, selected, onSelect)
+    }
+}
+
+// ---------------------------------------------------------------- About you + estimate
+
+/** Height, year born, sex (for the formula), activity and goal. Each change saves straight away. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AboutYouCard(profile: Profile, heightUnit: HeightUnit, onChange: (Profile) -> Unit) {
+    val c = Diner.colors
+    val t = Diner.type
+    val thisYear = LocalDate.now().year
+    DinerCard(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("About you", style = t.cardTitle, color = c.ink)
+        Text(
+            "For a personal energy estimate. It never leaves your phone.",
+            style = t.bodySmall,
+            color = c.textBodyMuted,
+        )
+
+        // Height: typed, in the user's unit; saved in cm once it's a sensible number.
+        FieldRow("Height") {
+            if (heightUnit == HeightUnit.CM) {
+                var text by rememberSaveable(heightUnit) { mutableStateOf(profile.heightCm?.roundToInt()?.toString() ?: "") }
+                val cm = text.toIntOrNull()?.toDouble()?.takeIf { it in HEIGHT_RANGE_CM }
+                NumberField(text, "Height in centimetres", "cm", isError = text.isNotBlank() && cm == null, width = 110) {
+                    text = it
+                    it.toIntOrNull()?.toDouble()?.takeIf { v -> v in HEIGHT_RANGE_CM }?.let { v -> onChange(profile.copy(heightCm = v)) }
+                }
+            } else {
+                val (ft0, in0) = profile.heightCm?.let(::cmToFeetInches) ?: (null to null)
+                var feet by rememberSaveable(heightUnit) { mutableStateOf(ft0?.toString() ?: "") }
+                var inches by rememberSaveable(heightUnit) { mutableStateOf(in0?.toString() ?: "") }
+                fun save(f: String, i: String) {
+                    val ft = f.toIntOrNull() ?: return
+                    val inch = (if (i.isBlank()) 0 else i.toIntOrNull() ?: return).takeIf { it in 0..11 } ?: return
+                    feetInchesToCm(ft, inch).takeIf { it in HEIGHT_RANGE_CM }?.let { onChange(profile.copy(heightCm = it)) }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NumberField(feet, "Height, feet", "ft", isError = false, width = 76) { feet = it; save(it, inches) }
+                    NumberField(inches, "Height, inches", "in", isError = (inches.toIntOrNull() ?: 0) > 11, width = 76) { inches = it; save(feet, it) }
+                }
+            }
+        }
+
+        FieldRow("Year born") {
+            var text by rememberSaveable { mutableStateOf(profile.birthYear?.toString() ?: "") }
+            val valid = text.toIntOrNull()?.takeIf { thisYear - it in MIN_AGE..MAX_AGE }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (valid != null) Text("Age ${thisYear - valid}", style = t.caption, color = c.textMuted)
+                NumberField(text, "Year born", null, isError = text.length == 4 && valid == null, width = 110) {
+                    text = it.take(4)
+                    text.toIntOrNull()?.takeIf { y -> thisYear - y in MIN_AGE..MAX_AGE }?.let { y -> onChange(profile.copy(birthYear = y)) }
+                }
+            }
+        }
+
+        DinerLabel("Sex · only picks the formula")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Sex.entries.forEach { sex ->
+                DinerChip(sex.label, selected = profile.sex == sex, onClick = { onChange(profile.copy(sex = sex)) })
+            }
+        }
+
+        DinerLabel("How active?")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActivityLevel.entries.forEach { level ->
+                DinerChip(level.label, selected = profile.activity == level, onClick = { onChange(profile.copy(activity = level)) })
+            }
+        }
+        profile.activity?.let { Text(it.hint, style = t.bodySmall, color = c.textBodyMuted) }
+
+        DinerLabel("Goal")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            EnergyGoal.entries.forEach { goal ->
+                DinerChip(goal.label, selected = profile.goal == goal, onClick = { onChange(profile.copy(goal = goal)) })
+            }
+        }
+        Text(profile.goal.hint, style = t.bodySmall, color = c.textBodyMuted)
+    }
+}
+
+@Composable
+private fun FieldRow(label: String, field: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = Diner.type.body, color = Diner.colors.ink)
+        field()
+    }
+}
+
+@Composable
+private fun NumberField(value: String, label: String, suffix: String?, isError: Boolean, width: Int, onChange: (String) -> Unit) {
+    DinerTextField(
+        value = value,
+        onValueChange = { onChange(it.filter(Char::isDigit).take(4)) },
+        label = label,
+        suffix = suffix,
+        isError = isError,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+        modifier = Modifier.width(width.dp),
+    )
+}
+
+/** "Your estimate: 9,400 kJ [Use this]", or what's still needed to work it out. */
+@Composable
+private fun EstimateBlock(profile: Profile, weightKg: Double?, targetKj: Double, units: UnitPreferences, onUse: (Double) -> Unit) {
+    val c = Diner.colors
+    val t = Diner.type
+    val unit = units.energy
+    val today = LocalDate.now()
+    val estimate = estimateEnergy(profile, weightKg, today)
+    val suggestedKj = estimate?.let { snapEnergyKj(it.targetKj, unit) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(c.surfaceAlt)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        DinerLabel("Your estimate")
+        when {
+            estimate != null -> {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("${formatEnergy(suggestedKj!!, unit)} ${unit.symbol}", style = t.sectionTitle, color = c.ink)
+                    if (abs(targetKj - suggestedKj) < 1) {
+                        Text("✓ That's your target", style = t.bodyStrong, color = c.mintStrong)
+                    } else {
+                        DinerButton("Use this", onClick = { onUse(suggestedKj) }, container = c.mustard, contentColor = c.onAccent, modifier = Modifier.width(128.dp))
+                    }
+                }
+                val goal = profile.goal
+                val goalPart = if (goal.adjustKj == 0.0) "" else {
+                    val sign = if (goal.adjustKj < 0) "−" else "+"
+                    " · ${goal.label} $sign${formatEnergy(abs(goal.adjustKj), unit)} ${unit.symbol}"
+                }
+                Text(
+                    "Maintenance about ${formatApproxEnergy(estimate.maintenanceKj, unit)} ${unit.symbol}$goalPart",
+                    style = t.bodySmall,
+                    color = c.textBodyMuted,
+                )
+                Text(
+                    "From ${profile.heightCm?.let { formatHeight(it, units.height) }} · ${formatWeight(weightKg!!, units.weight)} ${units.weight.symbol} · " +
+                        "age ${estimate.age} · ${profile.activity?.label?.lowercase()}.",
+                    style = t.bodySmall,
+                    color = c.textBodyMuted,
+                )
+                Text(
+                    if (estimate.usualExerciseKj < 1) {
+                        "${profile.activity?.label} doesn't budget for exercise, so any workout you log is added to that day."
+                    } else {
+                        "${profile.activity?.label} covers about ${formatApproxEnergy(estimate.usualExerciseKj, unit)} ${unit.symbol} " +
+                            "of exercise a day. Log a bigger workout and the extra is added to that day."
+                    },
+                    style = t.bodySmall,
+                    color = c.textBodyMuted,
+                )
+                if (estimate.floored) {
+                    Text("That's as low as we'll go: never below what you burn at rest.", style = t.bodySmall, color = c.textBodyMuted)
+                }
+            }
+            !profile.isComplete -> Text("Fill in About you above and we'll work one out.", style = t.bodySmall, color = c.textBodyMuted)
+            else -> Text("Log a weigh-in and we'll work one out.", style = t.bodySmall, color = c.textBodyMuted)
+        }
     }
 }

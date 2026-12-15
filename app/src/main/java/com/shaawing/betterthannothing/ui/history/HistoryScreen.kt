@@ -59,7 +59,10 @@ import com.shaawing.betterthannothing.ui.components.TrophyStyle
 import com.shaawing.betterthannothing.ui.theme.Diner
 import com.shaawing.betterthannothing.ui.theme.DinerDimens
 import com.shaawing.betterthannothing.units.UnitPreferences
+import com.shaawing.betterthannothing.data.workoutBurnKj
 import com.shaawing.betterthannothing.units.formatEnergy
+import com.shaawing.betterthannothing.units.formatRoughEnergy
+import com.shaawing.betterthannothing.units.formatApproxEnergy
 import com.shaawing.betterthannothing.units.formatHistoryDay
 import com.shaawing.betterthannothing.units.formatTime
 import com.shaawing.betterthannothing.units.formatWeight
@@ -152,7 +155,7 @@ private fun DaySection(
         ) {
             day.entries.forEachIndexed { i, entry ->
                 key(entry.key) {
-                    SwipeToDeleteRow(entry, state.units, onEdit, onDelete)
+                    SwipeToDeleteRow(entry, state.units, state.todaySummary.weightKg, onEdit, onDelete)
                 }
                 if (i < day.entries.lastIndex) {
                     Box(Modifier.fillMaxWidth().height(1.dp).background(c.track))
@@ -167,6 +170,8 @@ private fun DaySection(
 private fun SwipeToDeleteRow(
     entry: LogEntry,
     units: UnitPreferences,
+    /** Latest weigh-in, for workouts' rough burn. */
+    weightKg: Double?,
     onEdit: (LogEntry) -> Unit,
     onDelete: (LogEntry) -> Unit,
 ) {
@@ -199,15 +204,15 @@ private fun SwipeToDeleteRow(
             }
         },
     ) {
-        EntryRow(entry, units, onClick = { onEdit(entry) }, onDelete = { onDelete(entry) })
+        EntryRow(entry, units, weightKg, onClick = { onEdit(entry) }, onDelete = { onDelete(entry) })
     }
 }
 
 @Composable
-private fun EntryRow(entry: LogEntry, units: UnitPreferences, onClick: () -> Unit, onDelete: () -> Unit) {
+private fun EntryRow(entry: LogEntry, units: UnitPreferences, weightKg: Double?, onClick: () -> Unit, onDelete: () -> Unit) {
     val c = Diner.colors
     val t = Diner.type
-    val (title, detail) = describe(entry, units)
+    val (title, detail) = describe(entry, units, weightKg)
     Row(
         Modifier
             .fillMaxWidth()
@@ -276,18 +281,25 @@ private fun AddToDayButton(dayName: String, onPick: (LogKind) -> Unit) {
 }
 
 /** Title and one-line detail for an entry, in the user's units. */
-private fun describe(entry: LogEntry, units: UnitPreferences): Pair<String, String> = when (entry) {
+private fun describe(entry: LogEntry, units: UnitPreferences, weightKg: Double?): Pair<String, String> = when (entry) {
     is LogEntry.Food -> {
         val e = entry.entry
         val title = e.meal.label + (e.note?.let { " · $it" } ?: "")
         val energy = e.energyKj?.let { "${formatEnergy(it, units.energy)} ${units.energy.symbol}" }
         val detail = when {
             energy == null -> "No number. Still counts."
-            e.isEstimate -> "~$energy · ${e.roughSize?.label ?: "guess"}"
+            e.isEstimate -> "~${formatRoughEnergy(e.energyKj!!, units.energy)} ${units.energy.symbol} · ${e.roughSize?.label ?: "guess"}"
             else -> energy
         }
         title to detail
     }
     is LogEntry.Weight -> "Weigh-in" to "${formatWeight(entry.entry.weightKg, units.weight)} ${units.weight.symbol}"
-    is LogEntry.Workout -> entry.entry.name to (entry.entry.durationMinutes?.let { "$it min" } ?: "No time logged")
+    is LogEntry.Workout -> {
+        val w = entry.entry
+        val parts = listOfNotNull(
+            w.durationMinutes?.let { "$it min" } ?: "No time logged",
+            weightKg?.let { "~${formatApproxEnergy(workoutBurnKj(w.name, w.durationMinutes, it), units.energy)} ${units.energy.symbol}" },
+        )
+        w.name to parts.joinToString(" · ")
+    }
 }

@@ -1,5 +1,7 @@
 package com.shaawing.betterthannothing.units
 
+import kotlin.math.roundToInt
+
 /**
  * Display units. Data is always stored in canonical metric (kg, kJ, cm, km)
  * and only converted for display / input, so switching units never rewrites data.
@@ -39,6 +41,16 @@ enum class HeightUnit(val symbol: String) {
     FT_IN("ft/in"),
 }
 
+const val CM_PER_INCH = 2.54
+
+/** Whole feet and inches, e.g. 178 cm → 5 ft 10 in (rounded to the nearest inch). */
+fun cmToFeetInches(cm: Double): Pair<Int, Int> {
+    val totalInches = (cm / CM_PER_INCH).roundToInt()
+    return totalInches / 12 to totalInches % 12
+}
+
+fun feetInchesToCm(feet: Int, inches: Int): Double = (feet * 12 + inches) * CM_PER_INCH
+
 enum class DistanceUnit(val symbol: String) {
     KM("km"),
     MI("mi");
@@ -49,15 +61,15 @@ enum class DistanceUnit(val symbol: String) {
     }
 }
 
-/** Defaults are Australian standard: kg, kJ, cm, km. */
+/** Defaults: kg, kcal, cm, km (the user chose kcal over the Aussie kJ). */
 data class UnitPreferences(
     val weight: WeightUnit = WeightUnit.KG,
-    val energy: EnergyUnit = EnergyUnit.KJ,
+    val energy: EnergyUnit = EnergyUnit.KCAL,
     val height: HeightUnit = HeightUnit.CM,
     val distance: DistanceUnit = DistanceUnit.KM,
 ) {
     companion object {
-        val AustralianDefault = UnitPreferences()
+        val Default = UnitPreferences()
     }
 }
 

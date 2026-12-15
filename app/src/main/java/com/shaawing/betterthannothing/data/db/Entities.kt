@@ -3,6 +3,7 @@ package com.shaawing.betterthannothing.data.db
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.shaawing.betterthannothing.data.LogKind
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -74,4 +75,25 @@ data class WorkoutEntry(
     val name: String,
     val durationMinutes: Int? = null,
     val note: String? = null,
+)
+
+/**
+ * A starred meal or workout. It's a snapshot of the values when it was starred, so it survives
+ * the original entry being edited or deleted. One per (kind, key), where key is the lowercased,
+ * trimmed name. Only Food and Workout are used. [kind] is stored by name: never rename a
+ * `LogKind` constant without a migration.
+ */
+@Entity(tableName = "favourites", indices = [Index(value = ["kind", "key"], unique = true)])
+data class Favourite(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val kind: LogKind,
+    val key: String,
+    val name: String,
+    /** Food only: kJ, plus the guess flag/size, as for [FoodEntry]. */
+    val energyKj: Double? = null,
+    val isEstimate: Boolean = false,
+    val roughSize: RoughSize? = null,
+    /** Workout only. */
+    val durationMinutes: Int? = null,
+    val starredAt: Instant,
 )

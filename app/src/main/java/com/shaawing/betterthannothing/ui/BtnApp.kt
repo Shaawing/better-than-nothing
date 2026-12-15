@@ -53,6 +53,7 @@ import com.shaawing.betterthannothing.data.upgradeCopy
 import com.shaawing.betterthannothing.ui.reward.Celebration
 import com.shaawing.betterthannothing.ui.reward.CelebrationOverlay
 import com.shaawing.betterthannothing.ui.log.EditActions
+import com.shaawing.betterthannothing.ui.log.FavouriteActions
 import com.shaawing.betterthannothing.ui.log.QuickLogActions
 import com.shaawing.betterthannothing.ui.log.QuickLogSheet
 import androidx.compose.ui.Alignment
@@ -233,16 +234,24 @@ fun BtnApp(quickLogRequest: MutableStateFlow<LogKind?> = MutableStateFlow(null))
                             units = s.units,
                             onLog = { kind -> openSheet = kind },
                             onOpenSettings = { nav.navigate(SETTINGS_ROUTE) { launchSingleTop = true } },
-                        onOpenHistory = { selectTab(TopDestination.History) },
+                            onOpenHistory = { selectTab(TopDestination.History) },
                             logPulse = logPulse,
+                            showProfileNudge = s.showProfileNudge,
+                            onProfileNudge = { setUp ->
+                                vm.dismissProfileNudge() // asked once, either way
+                                if (setUp) nav.navigate(SETTINGS_ROUTE) { launchSingleTop = true }
+                            },
                         )
                         openSheet?.let { kind ->
                             QuickLogSheet(
                                 kind = kind,
                                 units = s.units,
                                 lastWeightKg = s.summary.weightKg,
-                                recentWorkoutNames = s.recentWorkoutNames,
-                                recentMeals = s.recentMeals,
+                                usuals = s.usuals,
+                                favourites = FavouriteActions(
+                                    setMeal = { m, on -> vm.setFavourite(m, on) },
+                                    setWorkout = { w, on -> vm.setFavourite(w, on) },
+                                ),
                                 actions = QuickLogActions(
                                     logFood = vm::logFood,
                                     logWeight = vm::logWeight,
@@ -266,6 +275,12 @@ fun BtnApp(quickLogRequest: MutableStateFlow<LogKind?> = MutableStateFlow(null))
                             val result = snackbar.showSnackbar("${entry.kind.label} entry deleted.", actionLabel = "Undo", duration = SnackbarDuration.Short)
                             if (result == SnackbarResult.ActionPerformed) vm.restore(entry)
                         }
+                    }
+                    val historyFavourites = remember(vm) {
+                        FavouriteActions(
+                            setMeal = { m, on -> vm.setFavourite(m, on) },
+                            setWorkout = { w, on -> vm.setFavourite(w, on) },
+                        )
                     }
                     fun saved() {
                         snackbar.currentSnackbarData?.dismiss()
@@ -304,8 +319,8 @@ fun BtnApp(quickLogRequest: MutableStateFlow<LogKind?> = MutableStateFlow(null))
                                 units = s.units,
                                 lastWeightKg = s.days.asSequence().flatMap { it.entries }
                                     .filterIsInstance<LogEntry.Weight>().firstOrNull()?.entry?.weightKg,
-                                recentWorkoutNames = s.recentWorkoutNames,
-                                recentMeals = s.recentMeals,
+                                usuals = s.usuals,
+                                favourites = historyFavourites,
                                 forDateLabel = dayName,
                                 actions = QuickLogActions(
                                     logFood = { kj, rough, meal, note -> vm.logFood(date, kj, rough, meal, note, loggedFor) },
@@ -320,8 +335,8 @@ fun BtnApp(quickLogRequest: MutableStateFlow<LogKind?> = MutableStateFlow(null))
                                 kind = entry.kind,
                                 units = s.units,
                                 lastWeightKg = null,
-                                recentWorkoutNames = s.recentWorkoutNames,
-                                recentMeals = emptyList(), // no one-tap repeats while editing
+                                usuals = s.usuals, // the list is hidden while editing; used for the ☆ toggle
+                                favourites = historyFavourites,
                                 editing = entry,
                                 actions = QuickLogActions(logFood = { _, _, _, _ -> }, logWeight = { }, logWorkout = { _, _ -> }),
                                 editActions = EditActions(
@@ -349,7 +364,9 @@ fun BtnApp(quickLogRequest: MutableStateFlow<LogKind?> = MutableStateFlow(null))
                     val settings by vm.state.collectAsStateWithLifecycle()
                     settings?.let { s ->
                         SettingsScreen(
-                            settings = s,
+                            settings = s.settings,
+                            latestWeightKg = s.latestWeightKg,
+                            onProfileChange = vm::setProfile,
                             onUnitsChange = vm::setUnits,
                             onEnergyTargetChange = vm::setEnergyTarget,
                             onFillWithSampleData = vm::fillWithSampleData,

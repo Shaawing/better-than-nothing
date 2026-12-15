@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -58,9 +59,18 @@ interface LogDao {
     )
     fun loggedDaysSince(from: LocalDate): Flow<List<LocalDate>>
 
-    /** Distinct workout names, most recently used first. */
-    @Query("SELECT name FROM workout_entries GROUP BY name ORDER BY MAX(loggedAt) DESC LIMIT :limit")
-    fun recentWorkoutNames(limit: Int): Flow<List<String>>
+    /** Newest workouts (the caller de-duplicates them by name into recent workouts). */
+    @Query("SELECT * FROM workout_entries ORDER BY loggedAt DESC LIMIT :limit")
+    fun recentWorkouts(limit: Int): Flow<List<WorkoutEntry>>
+
+    /** Starred meals or workouts ([kind] is a `LogKind` name), A to Z. */
+    @Query("SELECT * FROM favourites WHERE kind = :kind ORDER BY name COLLATE NOCASE")
+    fun favourites(kind: String): Flow<List<Favourite>>
+
+    /** Starring the same name again replaces the old snapshot (unique kind + key). */
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertFavourite(favourite: Favourite)
+
+    @Query("DELETE FROM favourites WHERE kind = :kind AND `key` = :key") suspend fun deleteFavourite(kind: String, key: String)
 
     /** Newest food entries that have a note (the caller de-duplicates them into recent meals). */
     @Query("SELECT * FROM food_entries WHERE note IS NOT NULL AND TRIM(note) != '' ORDER BY loggedAt DESC LIMIT :limit")
@@ -85,9 +95,17 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
+/** v2 → v3: adds the `favourites` table (starred meals and workouts). Existing data is untouched. */
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `favourites` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `kind` TEXT NOT NULL, `key` TEXT NOT NULL, `name` TEXT NOT NULL, `energyKj` REAL, `isEstimate` INTEGER NOT NULL, `roughSize` TEXT, `durationMinutes` INTEGER, `starredAt` INTEGER NOT NULL)")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_favourites_kind_key` ON `favourites` (`kind`, `key`)")
+    }
+}
+
 @Database(
-    entities = [FoodEntry::class, WeightEntry::class, WorkoutEntry::class],
-    version = 2,
+    entities = [FoodEntry::class, WeightEntry::class, WorkoutEntry::class, Favourite::class],
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -97,7 +115,7 @@ abstract class BtnDatabase : RoomDatabase() {
     companion object {
         fun create(context: Context): BtnDatabase =
             Room.databaseBuilder(context, BtnDatabase::class.java, "better-than-nothing.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }
