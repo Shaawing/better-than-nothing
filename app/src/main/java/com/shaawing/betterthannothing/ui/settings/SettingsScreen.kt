@@ -1,6 +1,10 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
 package com.shaawing.betterthannothing.ui.settings
 
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,9 +30,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.shaawing.betterthannothing.R
+import com.shaawing.betterthannothing.data.LogKind
 import com.shaawing.betterthannothing.data.settings.ENERGY_TARGET_RANGE_KJ
 import com.shaawing.betterthannothing.data.settings.UserSettings
 import com.shaawing.betterthannothing.ui.components.DinerCard
+import com.shaawing.betterthannothing.ui.components.DinerChip
+import com.shaawing.betterthannothing.ui.components.DinerLabel
+import com.shaawing.betterthannothing.ui.components.StreakBadge
+import com.shaawing.betterthannothing.ui.theme.AppTheme
+import com.shaawing.betterthannothing.ui.theme.ThemeGrid
 import com.shaawing.betterthannothing.ui.components.DinerSegmented
 import com.shaawing.betterthannothing.ui.theme.Diner
 import com.shaawing.betterthannothing.ui.theme.DinerDimens
@@ -40,15 +50,23 @@ import com.shaawing.betterthannothing.units.WeightUnit
 import com.shaawing.betterthannothing.units.formatEnergy
 import kotlin.math.roundToInt
 
-private enum class PendingAction { FillSample, DeleteAll }
+private enum class PendingAction { FillSample, FillSampleTodayEmpty, DeleteAll }
+
+/** What the Developer card can preview. */
+sealed interface CelebrationPreview {
+    data class FirstLog(val streak: Int) : CelebrationPreview
+    data class Upgrade(val kinds: Set<LogKind>) : CelebrationPreview
+}
 
 @Composable
 fun SettingsScreen(
     settings: UserSettings,
     onUnitsChange: (UnitPreferences) -> Unit,
     onEnergyTargetChange: (Double) -> Unit,
-    onFillWithSampleData: () -> Unit,
+    onFillWithSampleData: (includeToday: Boolean) -> Unit,
     onDeleteAllData: () -> Unit,
+    onThemeChange: (AppTheme) -> Unit,
+    onPreviewCelebration: (CelebrationPreview) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -70,6 +88,14 @@ fun SettingsScreen(
                 Icon(painterResource(R.drawable.ic_back), contentDescription = "Back", tint = c.ink)
             }
             Text("Settings", style = t.screenTitle, color = c.ink)
+        }
+
+        DinerCard(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Theme", style = t.cardTitle, color = c.ink)
+            ThemeGrid(
+                selected = AppTheme.fromName(settings.themeName) ?: AppTheme.Default,
+                onSelect = onThemeChange,
+            )
         }
 
         DinerCard(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -107,9 +133,28 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text("Developer", style = t.cardTitle, color = c.ink)
-            Text("For testing until logging is built.", style = t.bodySmall, color = c.textBodyMuted)
+            Text("Handy for testing.", style = t.bodySmall, color = c.textBodyMuted)
             TextButton(onClick = { pending = PendingAction.FillSample }) {
                 Text("Fill with sample data", style = t.bodyStrong, color = c.ink)
+            }
+            TextButton(onClick = { pending = PendingAction.FillSampleTodayEmpty }) {
+                Text("Sample data, today empty", style = t.bodyStrong, color = c.ink)
+            }
+            DinerLabel("Preview a trophy moment", modifier = Modifier.padding(top = 6.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(1 to "Day 1", 4 to "4 days", 7 to "7 days", 30 to "30 days", 100 to "100 days").forEach { (streak, label) ->
+                    DinerChip(label, selected = false, onClick = { onPreviewCelebration(CelebrationPreview.FirstLog(streak)) })
+                }
+                DinerChip("Silver", selected = false, onClick = {
+                    onPreviewCelebration(CelebrationPreview.Upgrade(setOf(LogKind.Food, LogKind.Workout)))
+                })
+                DinerChip("Gold", selected = false, onClick = {
+                    onPreviewCelebration(CelebrationPreview.Upgrade(LogKind.entries.toSet()))
+                })
+            }
+            DinerLabel("Streak badge tiers", modifier = Modifier.padding(top = 6.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(1, 3, 7, 14, 30, 100).forEach { StreakBadge(it) }
             }
             TextButton(onClick = { pending = PendingAction.DeleteAll }) {
                 Text("Delete all data", style = t.bodyStrong, color = c.ketchupStrong)
@@ -119,7 +164,7 @@ fun SettingsScreen(
 
     pending?.let { action ->
         val (title, body, confirm) = when (action) {
-            PendingAction.FillSample -> Triple(
+            PendingAction.FillSample, PendingAction.FillSampleTodayEmpty -> Triple(
                 "Replace with sample data?",
                 "This deletes everything you've logged and fills the last two weeks with made-up entries.",
                 "Replace",
@@ -137,7 +182,11 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = {
                     pending = null
-                    if (action == PendingAction.FillSample) onFillWithSampleData() else onDeleteAllData()
+                    when (action) {
+                        PendingAction.FillSample -> onFillWithSampleData(true)
+                        PendingAction.FillSampleTodayEmpty -> onFillWithSampleData(false)
+                        PendingAction.DeleteAll -> onDeleteAllData()
+                    }
                 }) { Text(confirm, style = t.bodyStrong, color = c.ketchupStrong) }
             },
             dismissButton = {

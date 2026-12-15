@@ -1,6 +1,14 @@
 package com.shaawing.betterthannothing
 
+import com.shaawing.betterthannothing.data.LogKind
+import com.shaawing.betterthannothing.data.buildHistory
+import com.shaawing.betterthannothing.units.formatHistoryDay
+import com.shaawing.betterthannothing.units.formatTime
 import com.shaawing.betterthannothing.data.LogWindow
+import com.shaawing.betterthannothing.data.RewardCopy
+import com.shaawing.betterthannothing.data.TrophyMetal
+import com.shaawing.betterthannothing.data.todayBadgeLine
+import com.shaawing.betterthannothing.data.upgradeCopy
 import com.shaawing.betterthannothing.data.SampleData
 import com.shaawing.betterthannothing.data.buildProgressSummary
 import com.shaawing.betterthannothing.data.buildTodaySummary
@@ -144,5 +152,89 @@ class SummariesTest {
         assertEquals(11, p.loggedCount)
         assertEquals(4, p.streak)
         assertEquals(6, p.workoutCount)
+        assertEquals(4, s.streak)
+    }
+
+    @Test
+    fun todayKnowsWhatKindsWereLogged() {
+        val s = buildTodaySummary(
+            todayDataOf(
+                today,
+                food = listOf(food(today, MealSlot.LUNCH, 2_000.0)),
+                workouts = listOf(WorkoutEntry(day = today, loggedAt = at(today, 18), name = "Run")),
+                weightsNewestFirst = listOf(weight(today.minusDays(1), 80.0)), // yesterday's: doesn't count
+            ),
+            targetKj = 8_700.0,
+        )
+        assertEquals(setOf(LogKind.Food, LogKind.Workout), s.loggedKinds)
+        assertEquals(TrophyMetal.Silver, TrophyMetal.of(s.loggedKinds))
+    }
+
+    @Test
+    fun shelfDaysCarryTheirKindsAndMetal() {
+        val window = LogWindow(
+            from = today.minusDays(13),
+            to = today,
+            food = listOf(food(today, MealSlot.LUNCH, 1_000.0), food(today.minusDays(1), MealSlot.LUNCH, 1_000.0)),
+            weights = listOf(weight(today, 80.0)),
+            workouts = listOf(WorkoutEntry(day = today, loggedAt = at(today, 18), name = "Run")),
+        )
+        val p = buildProgressSummary(today, 14, window)
+        assertEquals(LogKind.entries.toSet(), p.days.last().kinds)
+        assertEquals(TrophyMetal.Gold, TrophyMetal.of(p.days.last().kinds))
+        assertEquals(setOf(LogKind.Food), p.days[12].kinds)
+        assertEquals(TrophyMetal.Bronze, TrophyMetal.of(p.days[12].kinds))
+        assertTrue(p.days.first().kinds.isEmpty())
+    }
+
+    @Test
+    fun historyGroupsByDayNewestFirst() {
+        val window = LogWindow(
+            from = today.minusDays(13),
+            to = today,
+            food = listOf(food(today, MealSlot.BREKKIE, 1_000.0, hour = 8), food(today.minusDays(2), MealSlot.LUNCH, null)),
+            weights = listOf(weight(today, 80.0, hour = 7)),
+            workouts = listOf(WorkoutEntry(day = today, loggedAt = at(today, 18), name = "Run")),
+        )
+        val days = buildHistory(window)
+        assertEquals(listOf(today, today.minusDays(2)), days.map { it.date })
+        assertEquals(listOf(LogKind.Workout, LogKind.Food, LogKind.Weight), days.first().entries.map { it.kind }) // newest first
+        assertEquals(1_000.0, days.first().energyKj!!, 0.0)
+        assertNull(days.last().energyKj) // only an "idk" entry that day
+        assertEquals(setOf(LogKind.Food), days.last().kinds)
+    }
+
+    @Test
+    fun historyDayLabels() {
+        assertEquals("Today", formatHistoryDay(today, today))
+        assertEquals("Yesterday", formatHistoryDay(today.minusDays(1), today))
+        assertEquals("Sun 13 Dec", formatHistoryDay(today.minusDays(2), today))
+        assertEquals("12:30 pm", formatTime(today.atTime(12, 30).toInstant(ZoneOffset.UTC), ZoneOffset.UTC))
+    }
+
+    @Test
+    fun todayBadgeGetsMoreEncouragingWithEachKind() {
+        assertEquals("Better than nothing", todayBadgeLine(1))
+        assertEquals("Even better than nothing", todayBadgeLine(2))
+        assertEquals("Better than most!", todayBadgeLine(3))
+    }
+
+    @Test
+    fun upgradeCopyNamesTheMetalAndCombination() {
+        assertEquals(RewardCopy("Silver trophy!", "Ate and moved. Look at you."), upgradeCopy(setOf(LogKind.Food, LogKind.Workout)))
+        assertEquals("Gold trophy!", upgradeCopy(LogKind.entries.toSet()).title)
+    }
+
+    @Test
+    fun milestoneDaysAreMarkedOnTheShelf() {
+        // Logged 0..6 days ago: a 7-day run ending today, which passes 3 on the way.
+        val logged = (0L..6L).map { today.minusDays(it) }.toSet()
+        val window = LogWindow(today.minusDays(13), today, emptyList(), emptyList(), emptyList())
+        val p = buildProgressSummary(today, 14, window, logged)
+        assertEquals(7, p.days.last().milestone)
+        assertEquals(3, p.days.first { it.date == today.minusDays(4) }.milestone)
+        assertEquals(null, p.days.first { it.date == today.minusDays(3) }.milestone)
+        assertTrue(p.days.last().isToday)
+        assertEquals(7, p.streak)
     }
 }

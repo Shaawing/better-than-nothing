@@ -32,13 +32,26 @@ data class TodaySummary(
     /** Up to 7 recent daily weights, oldest first, for the sparkline. */
     val recentWeightsKg: List<Double>,
     val workout: WorkoutSummary?,
-    /** Any log at all earns today's participation trophy. */
-    val anythingLogged: Boolean,
+    /** Current streak; counts through yesterday while today is still unlogged. */
+    val streak: Int,
+    /** Which kinds of thing were logged today: decides the trophy's look. */
+    val loggedKinds: Set<LogKind> = emptySet(),
 ) {
+    /** Any log at all earns today's participation trophy. */
+    val anythingLogged: Boolean get() = loggedKinds.isNotEmpty()
+
     val consumedKj: Double get() = meals.sumOf { it.energyKj }
 }
 
-data class DayLog(val date: LocalDate, val logged: Boolean)
+data class DayLog(
+    val date: LocalDate,
+    val logged: Boolean,
+    val isToday: Boolean = false,
+    /** Set when this day's run hit a streak milestone (3, 7, 14…): it gets a star. */
+    val milestone: Int? = null,
+    /** What was logged that day: decides the trophy's attachments and metal. */
+    val kinds: Set<LogKind> = emptySet(),
+)
 
 data class WeightPoint(val date: LocalDate, val weightKg: Double)
 
@@ -49,18 +62,10 @@ data class ProgressSummary(
     /** Average over days with any known food energy; null if there are none. */
     val averageEnergyKj: Double?,
     val workoutCount: Int,
+    /** Current streak from the full history, not just this window. */
+    val streak: Int,
 ) {
     val loggedCount: Int get() = days.count { it.logged }
-    val streak: Int get() = currentStreak(days.map { it.logged })
 }
 
 enum class LogKind(val label: String) { Food("Food"), Weight("Weight"), Workout("Workout") }
-
-/**
- * Consecutive logged days ending at the most recent day. If the most recent day
- * (today) isn't logged yet it doesn't break the streak, because the day isn't over.
- */
-fun currentStreak(loggedOldestFirst: List<Boolean>): Int {
-    val days = if (loggedOldestFirst.lastOrNull() == false) loggedOldestFirst.dropLast(1) else loggedOldestFirst
-    return days.asReversed().takeWhile { it }.size
-}

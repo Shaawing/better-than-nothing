@@ -9,6 +9,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 import java.time.Instant
 import java.time.LocalDate
@@ -38,6 +39,26 @@ interface LogDao {
 
     @Query("SELECT * FROM workout_entries WHERE day BETWEEN :from AND :to ORDER BY loggedAt")
     fun workoutsBetween(from: LocalDate, to: LocalDate): Flow<List<WorkoutEntry>>
+
+    @Update suspend fun updateFood(entry: FoodEntry)
+    @Update suspend fun updateWeight(entry: WeightEntry)
+    @Update suspend fun updateWorkout(entry: WorkoutEntry)
+
+    @Query("DELETE FROM food_entries WHERE id = :id") suspend fun deleteFood(id: Long)
+    @Query("DELETE FROM weight_entries WHERE id = :id") suspend fun deleteWeight(id: Long)
+    @Query("DELETE FROM workout_entries WHERE id = :id") suspend fun deleteWorkout(id: Long)
+
+    /** Every day since [from] with at least one log of any kind (for streaks). */
+    @Query(
+        "SELECT day FROM food_entries WHERE day >= :from " +
+            "UNION SELECT day FROM weight_entries WHERE day >= :from " +
+            "UNION SELECT day FROM workout_entries WHERE day >= :from",
+    )
+    fun loggedDaysSince(from: LocalDate): Flow<List<LocalDate>>
+
+    /** Distinct workout names, most recently used first. */
+    @Query("SELECT name FROM workout_entries GROUP BY name ORDER BY MAX(loggedAt) DESC LIMIT :limit")
+    fun recentWorkoutNames(limit: Int): Flow<List<String>>
 
     /** Newest first, regardless of how long ago (the latest weigh-in may be weeks old). */
     @Query("SELECT * FROM weight_entries WHERE day <= :upTo ORDER BY day DESC, loggedAt DESC LIMIT :limit")

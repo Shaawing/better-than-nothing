@@ -47,19 +47,33 @@ fun buildTodaySummary(data: TodayData, targetKj: Double): TodaySummary {
         weightWeekDeltaKg = if (latest != null && weekEarlier != null) latest.weightKg - weekEarlier.weightKg else null,
         recentWeightsKg = dailyWeights.takeLast(7).map { it.weightKg },
         workout = workout,
-        anythingLogged = data.food.isNotEmpty() || data.workouts.isNotEmpty() || weighedInToday,
+        streak = streakAsOf(data.date, data.loggedDays),
+        loggedKinds = buildSet {
+            if (data.food.isNotEmpty()) add(LogKind.Food)
+            if (weighedInToday) add(LogKind.Weight)
+            if (data.workouts.isNotEmpty()) add(LogKind.Workout)
+        },
     )
 }
 
-fun buildProgressSummary(today: LocalDate, dayCount: Int, window: LogWindow): ProgressSummary {
-    val loggedDays = buildSet {
-        window.food.forEach { add(it.day) }
-        window.weights.forEach { add(it.day) }
-        window.workouts.forEach { add(it.day) }
-    }
+/** [loggedDays] should reach back well before the window so streaks aren't truncated. */
+fun buildProgressSummary(
+    today: LocalDate,
+    dayCount: Int,
+    window: LogWindow,
+    loggedDays: Set<LocalDate> = window.loggedDays(),
+): ProgressSummary {
+    val kindsByDay = window.kindsByDay()
     val days = (dayCount - 1 downTo 0).map { back ->
         val date = today.minusDays(back.toLong())
-        DayLog(date, logged = date in loggedDays)
+        val logged = date in loggedDays
+        DayLog(
+            date = date,
+            logged = logged,
+            isToday = date == today,
+            milestone = if (logged) runEndingOn(date, loggedDays).takeIf(::isMilestone) else null,
+            kinds = kindsByDay[date].orEmpty(),
+        )
     }
 
     val energyByDay = window.food
@@ -72,7 +86,24 @@ fun buildProgressSummary(today: LocalDate, dayCount: Int, window: LogWindow): Pr
         weights = latestPerDay(window.weights),
         averageEnergyKj = energyByDay.values.takeIf { it.isNotEmpty() }?.average(),
         workoutCount = window.workouts.size,
+        streak = streakAsOf(today, loggedDays),
     )
+}
+
+/** What was logged on each day of this window. */
+fun LogWindow.kindsByDay(): Map<LocalDate, Set<LogKind>> {
+    val out = mutableMapOf<LocalDate, MutableSet<LogKind>>()
+    food.forEach { out.getOrPut(it.day) { mutableSetOf() } += LogKind.Food }
+    weights.forEach { out.getOrPut(it.day) { mutableSetOf() } += LogKind.Weight }
+    workouts.forEach { out.getOrPut(it.day) { mutableSetOf() } += LogKind.Workout }
+    return out
+}
+
+/** Days with any entry in this window. */
+fun LogWindow.loggedDays(): Set<LocalDate> = buildSet {
+    food.forEach { add(it.day) }
+    weights.forEach { add(it.day) }
+    workouts.forEach { add(it.day) }
 }
 
 /** The latest weigh-in for each day, oldest day first. */
@@ -82,10 +113,11 @@ internal fun latestPerDay(entries: List<WeightEntry>): List<WeightPoint> =
         .map { (day, sameDay) -> WeightPoint(day, sameDay.maxBy { it.loggedAt }.weightKg) }
         .sortedBy { it.date }
 
-/** Convenience for previews and tests. */
+/** Convenience for previews and tests. Logged days default to the days of the given entries. */
 fun todayDataOf(
     date: LocalDate,
     food: List<FoodEntry> = emptyList(),
     workouts: List<WorkoutEntry> = emptyList(),
     weightsNewestFirst: List<WeightEntry> = emptyList(),
-) = TodayData(date, food, workouts, weightsNewestFirst)
+    loggedDays: Set<LocalDate> = (food.map { it.day } + workouts.map { it.day } + weightsNewestFirst.map { it.day }).toSet(),
+) = TodayData(date, food, workouts, weightsNewestFirst, loggedDays)

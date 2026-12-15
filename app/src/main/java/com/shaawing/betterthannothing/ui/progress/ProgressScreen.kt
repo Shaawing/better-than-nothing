@@ -1,5 +1,15 @@
 package com.shaawing.betterthannothing.ui.progress
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
+import com.shaawing.betterthannothing.data.LogKind
+import com.shaawing.betterthannothing.data.TrophyMetal
+import com.shaawing.betterthannothing.ui.components.KindSticker
+import com.shaawing.betterthannothing.ui.components.LoggedTrophy
+import com.shaawing.betterthannothing.ui.components.TrophyStyle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,6 +34,7 @@ import com.shaawing.betterthannothing.ui.components.DinerCard
 import com.shaawing.betterthannothing.ui.components.DinerLabel
 import com.shaawing.betterthannothing.ui.components.DinerPill
 import com.shaawing.betterthannothing.ui.components.StatTile
+import com.shaawing.betterthannothing.ui.components.StreakBadge
 import com.shaawing.betterthannothing.ui.components.TrophyShelf
 import com.shaawing.betterthannothing.ui.components.WeightChart
 import com.shaawing.betterthannothing.ui.theme.BetterThanNothingTheme
@@ -99,7 +110,7 @@ fun ProgressScreen(summary: ProgressSummary, units: UnitPreferences, modifier: M
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Trophy shelf", style = t.cardTitle, color = c.ink)
-                DinerPill(if (summary.streak > 0) "${summary.streak}-day streak" else "No streak yet")
+                if (summary.streak > 0) StreakBadge(summary.streak) else Text("No streak yet", style = t.captionStrong, color = c.textMuted)
             }
             TrophyShelf(summary.days)
             Text(
@@ -107,6 +118,7 @@ fun ProgressScreen(summary: ProgressSummary, units: UnitPreferences, modifier: M
                 style = t.bodySmall,
                 color = c.textBodyMuted,
             )
+            TrophyKey()
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -126,5 +138,47 @@ fun ProgressScreen(summary: ProgressSummary, units: UnitPreferences, modifier: M
 private fun ProgressPreview() {
     BetterThanNothingTheme {
         ProgressScreen(SampleData.progressSummary(), UnitPreferences())
+    }
+}
+
+/** Explains the trophies: what each attachment means and bronze/silver/gold. */
+@Composable
+private fun TrophyKey() {
+    val c = Diner.colors
+    val t = Diner.type
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(c.surfaceAlt)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        DinerLabel("Trophy key")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            listOf(
+                setOf(LogKind.Food) to "1 thing",
+                setOf(LogKind.Food, LogKind.Workout) to "2 things",
+                LogKind.entries.toSet() to "All 3",
+            ).forEach { (kinds, label) ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                    LoggedTrophy(TrophyStyle.Earned, kinds, trophySize = 44.dp, stickerSize = 18.dp)
+                    Text("${TrophyMetal.of(kinds)?.label}", style = t.captionStrong, color = c.ink)
+                    Text(label, style = t.caption, color = c.textMuted, textAlign = TextAlign.Center)
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LogKind.entries.forEach { kind ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    KindSticker(kind, 22.dp)
+                    Text(kind.label, style = t.captionStrong, color = c.ink)
+                }
+            }
+        }
     }
 }

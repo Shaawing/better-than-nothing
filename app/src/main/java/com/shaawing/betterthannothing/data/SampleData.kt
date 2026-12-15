@@ -35,18 +35,22 @@ object SampleData {
         8 to ("Push day" to 45), 11 to ("Pull day" to null), 13 to ("Push day" to 45),
     )
 
-    fun entries(today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Entries {
+    /** [includeToday] = false leaves today unlogged (streak at risk), to try the first-log moment. */
+    fun entries(today: LocalDate, zone: ZoneId = ZoneId.systemDefault(), includeToday: Boolean = true): Entries {
         val food = mutableListOf<FoodEntry>()
         val weights = mutableListOf<WeightEntry>()
         val workouts = mutableListOf<WorkoutEntry>()
         val lastIndex = LOGGED_PATTERN.lastIndex
 
         LOGGED_PATTERN.forEachIndexed { i, flag ->
-            if (flag != '1') return@forEachIndexed
+            if (flag != '1' || (i == lastIndex && !includeToday)) return@forEachIndexed
             val day = today.minusDays((lastIndex - i).toLong())
             fun at(hour: Int, minute: Int = 0) = day.atTime(LocalTime.of(hour, minute)).atZone(zone).toInstant()
 
-            weights += WeightEntry(day = day, loggedAt = at(7, 5), weightKg = weightsKg[i])
+            // Skip a few weigh-ins so the shelf shows a mix of bronze, silver and gold.
+            if (i !in setOf(1, 4, 10)) {
+                weights += WeightEntry(day = day, loggedAt = at(7, 5), weightKg = weightsKg[i])
+            }
 
             if (i == lastIndex) {
                 // Today: matches the mockup (6,860 kJ so far, no dinner yet).
@@ -82,6 +86,7 @@ object SampleData {
                 food = e.food.filter { it.day == today },
                 workouts = e.workouts.filter { it.day == today },
                 weightsNewestFirst = e.weights.sortedByDescending { it.loggedAt },
+                loggedDays = (e.food.map { it.day } + e.weights.map { it.day } + e.workouts.map { it.day }).toSet(),
             ),
             targetKj = DEFAULT_ENERGY_TARGET_KJ,
         )

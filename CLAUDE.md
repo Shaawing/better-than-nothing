@@ -86,28 +86,31 @@ The goal is to feel smooth without giving up the look.
 
 Reference mockups are on the design canvas https://claude.ai/artifact/9bUvdPFf8dDYuVgBxmoUsu (the **Diner** row is the chosen theme; the Sticker Book and Night Shift rows were rejected alternatives). It's a cozy retro diner look: cream paper, ketchup and mustard, chunky serif numbers, thick ink outlines.
 
-### Colours
+### Colours and themes
 
-| Token | Hex | Use |
+There are four user-selectable themes (`ui/theme/Color.kt`, `AppTheme` in `Theme.kt`): **Diner** (the default, cream/ketchup/mustard), **Late Night** (dark), **Milkshake** (strawberry/banana/pistachio) and **Seaside** (sand/navy/coral). They're picked on **first launch** in `ThemePickerScreen`, shown while `UserSettings.themeName` is null, and can be changed in Settings › Theme. Stored by enum name, so never rename an `AppTheme` constant.
+
+**Always use theme tokens; never hard-code hex in screens.** Token names come from Diner but are *roles*: in Milkshake "ketchup" is raspberry.
+
+| Token | Diner | Role |
 |---|---|---|
-| `background` | `#FBF3E4` | Screen background (cream) |
-| `surface` | `#FFFDF8` | Cards |
-| `surfaceAlt` | `#F3E6CF` | Plate fill, secondary stat tiles |
-| `track` | `#EAD9BD` | Ring and progress tracks, chart gridlines (dashed) |
-| `ink` | `#2B1D14` | Text, outlines, solid shadows, bottom nav background |
-| `textMuted` | `#7A6555` | Labels and secondary text |
-| `textBodyMuted` | `#5C4A3D` | Longer muted copy (hints, captions) |
-| `ketchup` | `#D6452F` | Graphic strokes (energy ring) |
-| `ketchupStrong` | `#C23B26` | Primary button fill, accent text, chart line (passes 4.5:1 on cream) |
-| `onKetchup` | `#FFF8EC` | Text and icons on ketchup |
-| `mustard` | `#E9A92B` | Trophies, badges, active nav pill (use ink text on it) |
-| `mint` | `#8CC5A8` | Workout button fill (ink text) |
+| `background` / `surface` / `surfaceAlt` | `#FBF3E4` / `#FFFDF8` / `#F3E6CF` | Screen, cards, plate fill and stat tiles |
+| `track` | `#EAD9BD` | Ring tracks, chart gridlines |
+| `ink` | `#2B1D14` | Main text and **outlines** (cream in Late Night) |
+| `textMuted` / `textBodyMuted` | `#7A6555` / `#5C4A3D` | Labels / longer muted copy |
+| `ketchup` / `ketchupStrong` / `onKetchup` | `#D6452F` / `#C23B26` / `#FFF8EC` | Graphics / buttons and accent text (4.5:1) / text on it |
+| `ketchupWash` | `#F6D9CF` | Chart fill |
+| `mustard`, `mint` | `#E9A92B`, `#8CC5A8` | Trophies, badges, nav pill; workout button |
+| **`onAccent`** | `#2B1D14` | Text/icons on mustard or mint. **Dark in every theme**, so don't use `ink` on mustard |
 | `mintStrong` | `#2F6B52` | Positive trend text, sparklines |
-| `wood` | `#B9773E` | Trophy shelf plank |
-| `dashed` | `#B79F86` | Dashed hint borders, un-earned trophy outlines |
-| `navInactive` | `#D9C8B4` | Inactive bottom-nav labels on ink |
+| `wood`, `dashed` | `#B9773E`, `#B79F86` | Shelf plank; dashed outlines and missed trophies |
+| **`shadow`** | `#2B1D14` | Solid offset shadows (near-black in Late Night) |
+| **`navBackground`** / `navInactive` / `onNavSelected` | `#2B1D14` / `#D9C8B4` / `#FBF3E4` | Bottom bar and snackbar |
+| **`scrim`** / `onScrim` | `#2B1D14` / `#FBF3E4` | Celebration backdrop and text |
+| `isDark` | false | Status-bar icons, Material dark scheme |
 
-Dark mode isn't designed yet. It's an open question, so don't invent one without asking.
+- `BetterThanNothingTheme(theme)` sets the status-bar icons. Each screen calls `SystemNavBarIcons(darkBehind)` for the nav-bar icons: true when our dark bottom bar is behind them, false on Settings and the picker.
+- Trophy star/shine and the flame core are always cream (`#FFF8EC`). The pillow in the couch drawing is also cream.
 
 ### Typography
 
@@ -137,8 +140,34 @@ Dark mode isn't designed yet. It's an open question, so don't invent one without
 - **Today:** date and title, a "Better than nothing" badge (shown once anything is logged), the energy plate card with a per-meal breakdown, weight and workout summary cards, three big quick-log buttons (Food = ketchup, Weight = mustard, Workout = mint), and a dashed hint card.
 - **Progress:** the "Weigh Better Than Nothing" chart, the trophy shelf with a streak badge, and average energy and workout-count tiles.
 - **Settings** (opened from the sliders icon on Today): a daily energy target stepper (100 kJ or 25 kcal steps), segmented unit pickers (kg|lb, kJ|kcal, cm|ft/in, km|mi), "Reset to Australian defaults", and the Developer card. It was built without a mockup, in the Diner style. All settings persist.
-- **History** is a placeholder and isn't designed yet.
-- Today and Progress read real stored data and have empty states. Quick-log buttons only show a snackbar so far. The bottom-sheet logging flows are next (`LogRepository.logFood/logWeight/logWorkout` already exist and are tested).
+- **History** (`ui/history/HistoryScreen.kt`, `HistoryViewModel`): the last 90 days, newest first, grouped by day (`buildHistory()` in `data/History.kt`). Each day header has a mini `LoggedTrophy`, "Today" / "Yesterday" / "Mon 14 Dec", the log count, metal and energy total. Each row has the kind's sticker, a title and detail in the user's units, and the time ("12:30 pm").
+  - **Tap a row to edit:** the same `QuickLogSheet` opens in edit mode (`editing = entry`): fields prefilled, a **Save** button, and **"Delete this entry"**. For a rough-guess food entry, the guess shows as a placeholder, and saving with the amount blank keeps the guess.
+  - **Swipe a row left to delete** (`SwipeToDismissBox`, plus a "Delete" accessibility action). Every delete offers **Undo**, which re-inserts the exact entity (same id) via `LogRepository.restore()`.
+  - `LogEntry` (sealed: Food/Weight/Workout) wraps the Room entities. Use `entry.key` for keys, because ids are only unique per table.
+  - Today's energy, weight and workout cards are tappable (`DinerCard(onClick)`) and jump to History, so fixing a misclick is two taps. Editing never triggers celebrations.
+- Today and Progress read real stored data and have empty states.
+- **Quick-log sheets** (`ui/log/QuickLogSheet.kt`, a ModalBottomSheet opened from Today's buttons):
+  - **Food:** meal chips (auto-picked by time), four *one-tap* rough guesses (Small snack ~600, Meal ~2,500, Big feed ~4,000 kJ, "Ate a lot, idk" with no number), or a typed number plus an optional note.
+  - **Weight:** pre-filled with the last weigh-in, ±0.1 steppers.
+  - **Workout:** free-text name plus chips (recent names first, then defaults), optional duration chips. A blank name logs as "Workout".
+  - Every save buzzes, closes the sheet and shows a snackbar with **Undo**. The first log of the day says "Trophy earned. Better than nothing!" Saves run in `viewModelScope`, and results come back as one-shot `LoggedEvent`s over a Channel.
+  - Typed values are validated against `ENERGY_ENTRY_RANGE_KJ` / `WEIGHT_ENTRY_RANGE_KG` with a gentle inline message.
+- **Rewards** (`data/Rewards.kt`, `ui/reward/CelebrationOverlay.kt`, `ui/components/Trophies.kt`):
+  - **First log of the day** shows a full-screen celebration over everything, about 2.6s long and tappable to dismiss. A near-solid ink backdrop, a slowly turning mustard sunburst, the trophy dropping in on a bouncy spring, a confetti burst and a CONFIRM haptic as it lands, then the title and a random self-deprecating quip. The Undo snackbar follows after it closes.
+  - **Streak milestones** (3, 7, 14, 30, 50, 100, 200, 365) use the Milestone trophy (a star on the cup, ketchup plinth) and their own copy ("A whole week. Who even are you?").
+  - **Trophy styles:** Earned, Milestone (star on the cup instead of the shine), Missed (dashed tan), Pending (today unlogged: dashed mustard, pulsing "up for grabs").
+  - **A trophy shows what was logged that day** (`LoggedTrophy`): the **metal shows how many kinds** (bronze 1, silver 2, gold all 3; `TrophyMetal`, the same fixed colours in every theme). **Round stickers in front of the base show which kinds** (`KindSticker`): each uses the *same icon and colour as its log button* (Food = ketchup with cutlery, Weight = mustard with scale, Workout = mint with dumbbell). The user asked for the elements to be separate from the trophy and obvious, so don't fold them back into the trophy drawing. Sizes: shelf 34dp trophy and 13dp stickers (three must fit a 1/7 cell at 360dp), key 44/18, celebration 150/46, and the Today badge has a 20dp metal trophy plus 20dp stickers. `TrophyIcon` with empty `kinds` is the classic mustard trophy (launcher icon, theme previews, couch). Progress has a "Trophy key" card.
+  - `drawTrophy` colours: `outline` (default `onAccent`, dark in every theme) edges the metal. `lines` draws the free-standing handles and must contrast with what's *behind*: `ink` on pages, `onScrim` in the celebration, `onAccent` on the mustard badge.
+  - **Trophy upgrades:** logging a *new kind* later in the day (e.g. a workout after food) triggers the celebration again with `upgradeCopy()` ("Silver trophy! Ate and moved. Look at you." / "Gold trophy! … The full set."), and the new kind's sticker pops on (`Celebration.newKind`). `LoggedEvent.upgraded` and `kindsToday` drive it.
+  - **Shelf:** trophies wobble on their base when tapped. Today's earned trophy has a ketchup sparkle.
+  - **Today badge** (`TodayBadge(kinds, streak)`): once anything is logged, a **full-width "ticket"** with a solid shadow, so it clearly relates to *today*. The mustard half has today's trophy (metal and stickers), a **"TODAY · 2 OF 3"** label, and a headline from `todayBadgeLine()` that gets more encouraging per kind logged: 1 "Better than nothing", 2 "Even better than nothing", 3 "Better than most!" (it crossfades on change). An ink divider leads to the streak half (`StreakBadge(embedded = true)`, tier styling kept). The user chose one combined badge over two separate ones. It pops in on the first log and wiggles on every log. Before today is logged, only the faded at-risk `StreakBadge` shows.
+  - **StreakBadge** (`ui/components/Streak.kt`) shows "**4**-day streak" with the number in big Fraunces, in one text run. It escalates by `StreakTier`: **Spark** 1–2 (plain pill, small flame), **Flame** 3–6 (mustard, two-tone flame), **Blaze** 7–13 (ketchup pill, sparkle), **Bonfire** 14–29 (dark pill with a gold outline, double flame, flicker, 2 sparkles), **Inferno** 30–99 (plus a spinning sunburst), **Legend** 100+ (gold pill, everything). It bounces when the streak grows, and fades (`atRisk`) while today is unlogged. It's used on Today, the Progress shelf header and (scaled 1.3×) in the celebration. Higher tiers also get more confetti.
+  - **Nothing logged today:** the energy card is replaced (crossfade) by `NothingYetCard`, a trophy asleep on a diner couch with drifting z's. The copy comes from `nothingYetCopy()` (stable for the day, and mentions the streak when it's 2 or more: "Your 3-day streak is watching nervously.").
+  - **Streaks** use the full history (`observeLoggedDays`, 400-day lookback), not the 14-day window.
+  - **Performance:** canvas only, transforms and alpha only, no blur. Respects the system "remove animations" setting (`rememberReduceMotion()`: no drop, confetti, flicker or z drift). Measured on the S10+: 1 janky frame out of 181 during the celebration. **Don't measure while taking screenshots**, because screencap tanks the frame rate.
+  - Settings › Developer has trophy-moment previews (day 1, 4, 7, 30, 100, plus Silver and Gold upgrades), a row showing every streak tier, and "Sample data, today empty" (streak at risk, so you can try the first-log flow).
+- Shared input components: `ShadowButton` (the base for all Diner buttons), `DinerButton`, `DinerChip`, `DinerTextField`.
+- Snackbars use `navBackground` with a mustard action and last about 4 seconds, so in adb tests tap Undo within a second or two of logging.
 
 ## Repo and workflow
 

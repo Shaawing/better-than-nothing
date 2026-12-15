@@ -10,6 +10,7 @@ import com.shaawing.betterthannothing.data.db.WorkoutEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.time.Clock
 import java.time.Instant
@@ -24,13 +25,17 @@ data class LogWindow(
     val workouts: List<WorkoutEntry>,
 )
 
-/** What the Today screen needs: today's entries plus recent weigh-ins for the trend. */
+/** What the Today screen needs: today's entries, recent weigh-ins, and logged days for the streak. */
 data class TodayData(
     val date: LocalDate,
     val food: List<FoodEntry>,
     val workouts: List<WorkoutEntry>,
     val recentWeightsNewestFirst: List<WeightEntry>,
+    val loggedDays: Set<LocalDate>,
 )
+
+/** How far back streaks are counted. */
+const val STREAK_LOOKBACK_DAYS = 400L
 
 class LogRepository(
     private val db: BtnDatabase,
@@ -50,7 +55,12 @@ class LogRepository(
             dao.foodBetween(date, date),
             dao.workoutsBetween(date, date),
             dao.recentWeights(upTo = date, limit = 60),
-        ) { food, workouts, weights -> TodayData(date, food, workouts, weights) }
+            observeLoggedDays(date),
+        ) { food, workouts, weights, days -> TodayData(date, food, workouts, weights, days) }
+
+    /** Days with any log in the streak lookback window ending at [today]. */
+    fun observeLoggedDays(today: LocalDate): Flow<Set<LocalDate>> =
+        dao.loggedDaysSince(today.minusDays(STREAK_LOOKBACK_DAYS)).map { it.toSet() }
 
     // --- Logging (used by the quick-log flows) ---
 
@@ -93,13 +103,41 @@ class LogRepository(
         )
     }
 
+    /** Removes a just-logged entry (the snackbar's Undo). */
+    suspend fun delete(kind: LogKind, id: Long) = when (kind) {
+        LogKind.Food -> dao.deleteFood(id)
+        LogKind.Weight -> dao.deleteWeight(id)
+        LogKind.Workout -> dao.deleteWorkout(id)
+    }
+
+    // --- Editing (History) ---
+
+    suspend fun update(entry: LogEntry) = when (entry) {
+        is LogEntry.Food -> dao.updateFood(entry.entry)
+        is LogEntry.Weight -> dao.updateWeight(entry.entry)
+        is LogEntry.Workout -> dao.updateWorkout(entry.entry)
+    }
+
+    suspend fun delete(entry: LogEntry) = delete(entry.kind, entry.id)
+
+    /** Puts a deleted entry back exactly as it was (same id): the Undo for a delete. */
+    suspend fun restore(entry: LogEntry) {
+        when (entry) {
+            is LogEntry.Food -> dao.insertFood(entry.entry)
+            is LogEntry.Weight -> dao.insertWeight(entry.entry)
+            is LogEntry.Workout -> dao.insertWorkout(entry.entry)
+        }
+    }
+
+    fun observeRecentWorkoutNames(limit: Int = 6): Flow<List<String>> = dao.recentWorkoutNames(limit)
+
     // --- Maintenance (Settings › Developer) ---
 
     suspend fun clearAll() = withContext(Dispatchers.IO) { db.clearAllTables() }
 
     /** Replaces everything with two weeks of sample logs ending today. */
-    suspend fun replaceWithSampleData(today: LocalDate = LocalDate.now(clock)) {
-        val sample = SampleData.entries(today, clock.zone)
+    suspend fun replaceWithSampleData(today: LocalDate = LocalDate.now(clock), includeToday: Boolean = true) {
+        val sample = SampleData.entries(today, clock.zone, includeToday)
         withContext(Dispatchers.IO) { db.clearAllTables() }
         db.withTransaction {
             dao.insertFoods(sample.food)

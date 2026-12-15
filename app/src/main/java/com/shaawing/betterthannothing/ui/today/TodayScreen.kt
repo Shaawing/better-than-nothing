@@ -1,5 +1,26 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
 package com.shaawing.betterthannothing.ui.today
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import com.shaawing.betterthannothing.ui.components.StreakBadge
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -33,7 +54,7 @@ import com.shaawing.betterthannothing.data.settings.DEFAULT_ENERGY_TARGET_KJ
 import com.shaawing.betterthannothing.data.todayDataOf
 import com.shaawing.betterthannothing.units.EnergyUnit
 import java.time.LocalDate
-import com.shaawing.betterthannothing.ui.components.BetterThanNothingBadge
+import com.shaawing.betterthannothing.ui.components.TodayBadge
 import com.shaawing.betterthannothing.ui.components.DashedHintCard
 import com.shaawing.betterthannothing.ui.components.DinerCard
 import com.shaawing.betterthannothing.ui.components.DinerLabel
@@ -56,6 +77,10 @@ fun TodayScreen(
     onLog: (LogKind) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Tapping a summary card jumps to History, to fix a misclick. */
+    onOpenHistory: () -> Unit = {},
+    /** Increments on every successful log; drives the badge wiggle. */
+    logPulse: Int = 0,
 ) {
     val c = Diner.colors
     val t = Diner.type
@@ -67,23 +92,57 @@ fun TodayScreen(
             .padding(top = 12.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(DinerDimens.sectionGap),
     ) {
-        // Header: date + title on the left; settings and the badge on the right.
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+        // Header: date + title, settings on the right.
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
                 DinerLabel(formatDayHeader(summary.date))
                 Text("Today", style = t.screenTitle, color = c.ink)
             }
-            Column(horizontalAlignment = Alignment.End) {
-                IconButton(onClick = onOpenSettings) {
-                    Icon(painterResource(R.drawable.ic_settings), contentDescription = "Settings", tint = c.ink)
-                }
-                if (summary.anythingLogged) {
-                    BetterThanNothingBadge(Modifier.padding(bottom = 4.dp))
-                }
+            IconButton(onClick = onOpenSettings) {
+                Icon(painterResource(R.drawable.ic_settings), contentDescription = "Settings", tint = c.ink)
             }
         }
 
-        EnergyCard(summary, units)
+        // Badges: today's trophy and the streak (faded while today is still unlogged).
+        if (summary.anythingLogged || summary.streak > 0) {
+            val wiggle = remember { Animatable(0f) }
+            LaunchedEffect(logPulse) {
+                if (logPulse > 0) {
+                    wiggle.animateTo(0f, keyframes {
+                        durationMillis = 500
+                        -8f at 80
+                        7f at 180
+                        -4f at 290
+                        2f at 390
+                    })
+                }
+            }
+            // Logged today: one combined badge (trophy + streak). Not yet: just the streak, faded.
+            if (summary.anythingLogged) {
+                var shown by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) { shown = true }
+                AnimatedVisibility(
+                    visible = shown,
+                    enter = scaleIn(spring(dampingRatio = 0.4f, stiffness = Spring.StiffnessMedium)) + fadeIn(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                ) {
+                    TodayBadge(
+                        kinds = summary.loggedKinds,
+                        streak = summary.streak,
+                        modifier = Modifier.graphicsLayer { rotationZ = wiggle.value },
+                    )
+                }
+            } else {
+                StreakBadge(streak = summary.streak, atRisk = true, modifier = Modifier.padding(top = 2.dp))
+            }
+        }
+
+        // Before the first log, the empty energy plate is swapped for something funnier.
+        Crossfade(targetState = summary.anythingLogged, animationSpec = tween(250), label = "energyCard") { logged ->
+            if (logged) EnergyCard(summary, units, onOpenHistory) else NothingYetCard(summary)
+        }
 
         Row(
             Modifier
@@ -99,6 +158,8 @@ fun TodayScreen(
                 radius = DinerDimens.smallCardRadius,
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
+                onClick = onOpenHistory,
+                onClickLabel = "Edit entries",
             ) {
                 DinerLabel("Weight")
                 val weight = summary.weightKg
@@ -130,6 +191,8 @@ fun TodayScreen(
                 radius = DinerDimens.smallCardRadius,
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
+                onClick = onOpenHistory,
+                onClickLabel = "Edit entries",
             ) {
                 DinerLabel("Workout")
                 val workout = summary.workout
@@ -152,8 +215,8 @@ fun TodayScreen(
             Text("Log something", style = t.sectionTitle, color = c.ink)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 QuickLogButton("Food", R.drawable.ic_food, c.ketchupStrong, c.onKetchup, { onLog(LogKind.Food) }, Modifier.weight(1f))
-                QuickLogButton("Weight", R.drawable.ic_scale, c.mustard, c.ink, { onLog(LogKind.Weight) }, Modifier.weight(1f))
-                QuickLogButton("Workout", R.drawable.ic_dumbbell, c.mint, c.ink, { onLog(LogKind.Workout) }, Modifier.weight(1f))
+                QuickLogButton("Weight", R.drawable.ic_scale, c.mustard, c.onAccent, { onLog(LogKind.Weight) }, Modifier.weight(1f))
+                QuickLogButton("Workout", R.drawable.ic_dumbbell, c.mint, c.onAccent, { onLog(LogKind.Workout) }, Modifier.weight(1f))
             }
         }
 
@@ -165,13 +228,13 @@ fun TodayScreen(
 }
 
 @Composable
-private fun EnergyCard(summary: TodaySummary, units: UnitPreferences) {
+private fun EnergyCard(summary: TodaySummary, units: UnitPreferences, onOpenHistory: () -> Unit) {
     val c = Diner.colors
     val t = Diner.type
     val unit = units.energy
     val consumed = summary.consumedKj
     val remaining = summary.targetKj - consumed
-    DinerCard(Modifier.fillMaxWidth()) {
+    DinerCard(Modifier.fillMaxWidth(), onClick = onOpenHistory, onClickLabel = "Edit today's food") {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             EnergyPlate(
                 consumed = formatEnergy(consumed, unit),

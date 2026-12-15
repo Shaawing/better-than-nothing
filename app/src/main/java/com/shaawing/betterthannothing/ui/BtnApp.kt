@@ -22,13 +22,36 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.mutableIntStateOf
+import com.shaawing.betterthannothing.data.LogEntry
+import com.shaawing.betterthannothing.data.LogKind
+import com.shaawing.betterthannothing.ui.theme.AppTheme
+import com.shaawing.betterthannothing.ui.theme.BetterThanNothingTheme
+import com.shaawing.betterthannothing.ui.theme.DinerPalette
+import com.shaawing.betterthannothing.ui.theme.SystemNavBarIcons
+import com.shaawing.betterthannothing.ui.theme.ThemePickerScreen
+import com.shaawing.betterthannothing.data.isMilestone
+import com.shaawing.betterthannothing.data.rewardCopy
+import com.shaawing.betterthannothing.data.upgradeCopy
+import com.shaawing.betterthannothing.ui.reward.Celebration
+import com.shaawing.betterthannothing.ui.reward.CelebrationOverlay
+import com.shaawing.betterthannothing.ui.log.QuickLogActions
+import com.shaawing.betterthannothing.ui.log.QuickLogSheet
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +70,7 @@ import androidx.navigation.compose.rememberNavController
 import com.shaawing.betterthannothing.R
 import com.shaawing.betterthannothing.ui.history.HistoryScreen
 import com.shaawing.betterthannothing.ui.progress.ProgressScreen
+import com.shaawing.betterthannothing.ui.settings.CelebrationPreview
 import com.shaawing.betterthannothing.ui.settings.SettingsScreen
 import com.shaawing.betterthannothing.ui.theme.Diner
 import com.shaawing.betterthannothing.ui.today.TodayScreen
@@ -60,74 +84,230 @@ private enum class TopDestination(val route: String, val label: String, @Drawabl
 
 private const val SETTINGS_ROUTE = "settings"
 
+/**
+ * Root: applies the chosen colour theme. On first launch (no theme saved yet) it
+ * shows the theme picker instead of the app.
+ */
+@Composable
+fun BtnRoot() {
+    val vm: AppViewModel = viewModel(factory = AppViewModel.Factory)
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val s = settings
+    if (s == null) {
+        // Settings load in a few ms; hold a plain background rather than flash the wrong theme.
+        Box(Modifier.fillMaxSize().background(DinerPalette.background))
+        return
+    }
+    val chosen = AppTheme.fromName(s.themeName)
+    if (chosen == null) {
+        var highlighted by rememberSaveable { mutableStateOf(AppTheme.Default) }
+        BetterThanNothingTheme(highlighted) {
+            SystemNavBarIcons(darkBehind = false)
+            ThemePickerScreen(
+                selected = highlighted,
+                onSelect = { highlighted = it },
+                onConfirm = { vm.setTheme(highlighted) },
+            )
+        }
+    } else {
+        BetterThanNothingTheme(chosen) { BtnApp() }
+    }
+}
+
 @Composable
 fun BtnApp() {
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
+    SystemNavBarIcons(darkBehind = route != SETTINGS_ROUTE) // Settings hides the bottom bar
 
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    Scaffold(
-        containerColor = Diner.colors.background,
-        snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = {
-            if (route != SETTINGS_ROUTE) {
-                DinerBottomBar(currentRoute = route) { dest ->
-                    nav.navigate(dest.route) {
-                        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
+    fun selectTab(dest: TopDestination) {
+        nav.navigate(dest.route) {
+            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    var celebration by remember { mutableStateOf<Celebration?>(null) }
+    var afterCelebration by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var logPulse by remember { mutableIntStateOf(0) }
+
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = Diner.colors.background,
+            snackbarHost = {
+                SnackbarHost(snackbar) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        shape = RoundedCornerShape(16.dp),
+                        containerColor = Diner.colors.navBackground,
+                        contentColor = Diner.colors.onNavSelected,
+                        actionColor = Diner.colors.mustard,
+                    )
+                }
+            },
+            bottomBar = {
+                if (route != SETTINGS_ROUTE) {
+                    DinerBottomBar(currentRoute = route, onSelect = ::selectTab)
+                }
+            },
+        ) { innerPadding ->
+            NavHost(
+                navController = nav,
+                startDestination = TopDestination.Today.route,
+                modifier = Modifier.padding(innerPadding),
+                // Short fades keep tab switches feeling instant.
+                enterTransition = { fadeIn(tween(150)) },
+                exitTransition = { fadeOut(tween(150)) },
+            ) {
+                composable(TopDestination.Today.route) {
+                    val vm: TodayViewModel = viewModel(factory = TodayViewModel.Factory)
+                    val state by vm.state.collectAsStateWithLifecycle()
+                    var openSheet by rememberSaveable { mutableStateOf<LogKind?>(null) }
+
+                    LaunchedEffect(vm) {
+                        vm.events.collect { event ->
+                            logPulse++
+                            fun offerUndo(message: String) {
+                                snackbar.currentSnackbarData?.dismiss()
+                                scope.launch {
+                                    val result = snackbar.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Short)
+                                    if (result == SnackbarResult.ActionPerformed) vm.undo(event)
+                                }
+                            }
+                            if (event.earnedTrophy) {
+                                // Big moment first; the Undo snackbar follows once it's dismissed.
+                                celebration = Celebration(
+                                    copy = rewardCopy(event.streak),
+                                    streak = event.streak,
+                                    milestone = isMilestone(event.streak),
+                                    kinds = event.kindsToday,
+                                )
+                                afterCelebration = { offerUndo("${event.kind.label} logged. Trophy's on the shelf.") }
+                            } else if (event.upgraded) {
+                                // A new kind of log today: the trophy levels up (bronze → silver → gold).
+                                celebration = Celebration(
+                                    copy = upgradeCopy(event.kindsToday),
+                                    streak = event.streak,
+                                    milestone = false,
+                                    kinds = event.kindsToday,
+                                    newKind = event.kind,
+                                )
+                                afterCelebration = { offerUndo("${event.kind.label} logged. Trophy upgraded.") }
+                            } else {
+                                offerUndo("${event.kind.label} logged.")
+                            }
+                        }
+                    }
+
+                    state?.let { s ->
+                        TodayScreen(
+                            summary = s.summary,
+                            units = s.units,
+                            onLog = { kind -> openSheet = kind },
+                            onOpenSettings = { nav.navigate(SETTINGS_ROUTE) { launchSingleTop = true } },
+                        onOpenHistory = { selectTab(TopDestination.History) },
+                            logPulse = logPulse,
+                        )
+                        openSheet?.let { kind ->
+                            QuickLogSheet(
+                                kind = kind,
+                                units = s.units,
+                                lastWeightKg = s.summary.weightKg,
+                                recentWorkoutNames = s.recentWorkoutNames,
+                                actions = QuickLogActions(
+                                    logFood = vm::logFood,
+                                    logWeight = vm::logWeight,
+                                    logWorkout = vm::logWorkout,
+                                ),
+                                onDismiss = { openSheet = null },
+                            )
+                        }
+                    }
+                }
+                composable(TopDestination.History.route) {
+                    val vm: HistoryViewModel = viewModel(factory = HistoryViewModel.Factory)
+                    val state by vm.state.collectAsStateWithLifecycle()
+                    var editing by remember { mutableStateOf<LogEntry?>(null) }
+
+                    fun deleteWithUndo(entry: LogEntry) {
+                        vm.delete(entry)
+                        snackbar.currentSnackbarData?.dismiss()
+                        scope.launch {
+                            val result = snackbar.showSnackbar("${entry.kind.label} entry deleted.", actionLabel = "Undo", duration = SnackbarDuration.Short)
+                            if (result == SnackbarResult.ActionPerformed) vm.restore(entry)
+                        }
+                    }
+                    fun saved() {
+                        snackbar.currentSnackbarData?.dismiss()
+                        scope.launch { snackbar.showSnackbar("Saved.", duration = SnackbarDuration.Short) }
+                    }
+
+                    state?.let { s ->
+                        HistoryScreen(s, onEdit = { editing = it }, onDelete = ::deleteWithUndo)
+                        editing?.let { entry ->
+                            QuickLogSheet(
+                                kind = entry.kind,
+                                units = s.units,
+                                lastWeightKg = null,
+                                recentWorkoutNames = s.recentWorkoutNames,
+                                editing = entry,
+                                actions = QuickLogActions(
+                                    logFood = { kj, rough, meal, note ->
+                                        (entry as? LogEntry.Food)?.let { vm.updateFood(it.entry, kj, rough, meal, note); saved() }
+                                    },
+                                    logWeight = { kg -> (entry as? LogEntry.Weight)?.let { vm.updateWeight(it.entry, kg); saved() } },
+                                    logWorkout = { name, minutes ->
+                                        (entry as? LogEntry.Workout)?.let { vm.updateWorkout(it.entry, name, minutes); saved() }
+                                    },
+                                ),
+                                onDelete = { deleteWithUndo(entry) },
+                                onDismiss = { editing = null },
+                            )
+                        }
+                    }
+                }
+                composable(TopDestination.Progress.route) {
+                    val vm: ProgressViewModel = viewModel(factory = ProgressViewModel.Factory)
+                    val state by vm.state.collectAsStateWithLifecycle()
+                    state?.let { s -> ProgressScreen(s.summary, s.units) }
+                }
+                composable(SETTINGS_ROUTE) {
+                    val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory)
+                    val settings by vm.state.collectAsStateWithLifecycle()
+                    settings?.let { s ->
+                        SettingsScreen(
+                            settings = s,
+                            onUnitsChange = vm::setUnits,
+                            onEnergyTargetChange = vm::setEnergyTarget,
+                            onFillWithSampleData = vm::fillWithSampleData,
+                            onDeleteAllData = vm::deleteAllData,
+                            onThemeChange = vm::setTheme,
+                            onPreviewCelebration = { preview ->
+                                celebration = when (preview) {
+                                    is CelebrationPreview.FirstLog -> Celebration(
+                                        rewardCopy(preview.streak), preview.streak, isMilestone(preview.streak), setOf(LogKind.Food),
+                                    )
+                                    is CelebrationPreview.Upgrade -> Celebration(upgradeCopy(preview.kinds), 4, false, preview.kinds, newKind = preview.kinds.last())
+                                }
+                            },
+                            onBack = { nav.popBackStack() },
+                        )
                     }
                 }
             }
-        },
-    ) { innerPadding ->
-        NavHost(
-            navController = nav,
-            startDestination = TopDestination.Today.route,
-            modifier = Modifier.padding(innerPadding),
-            // Short fades keep tab switches feeling instant.
-            enterTransition = { fadeIn(tween(150)) },
-            exitTransition = { fadeOut(tween(150)) },
-        ) {
-            composable(TopDestination.Today.route) {
-                val vm: TodayViewModel = viewModel(factory = TodayViewModel.Factory)
-                val state by vm.state.collectAsStateWithLifecycle()
-                state?.let { s ->
-                    TodayScreen(
-                        summary = s.summary,
-                        units = s.units,
-                        onLog = { kind ->
-                            scope.launch {
-                                snackbar.currentSnackbarData?.dismiss()
-                                snackbar.showSnackbar("${kind.label} logging is coming next. For now, try Settings › Fill with sample data.")
-                            }
-                        },
-                        onOpenSettings = { nav.navigate(SETTINGS_ROUTE) { launchSingleTop = true } },
-                    )
-                }
-            }
-            composable(TopDestination.History.route) { HistoryScreen() }
-            composable(TopDestination.Progress.route) {
-                val vm: ProgressViewModel = viewModel(factory = ProgressViewModel.Factory)
-                val state by vm.state.collectAsStateWithLifecycle()
-                state?.let { s -> ProgressScreen(s.summary, s.units) }
-            }
-            composable(SETTINGS_ROUTE) {
-                val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory)
-                val settings by vm.state.collectAsStateWithLifecycle()
-                settings?.let { s ->
-                    SettingsScreen(
-                        settings = s,
-                        onUnitsChange = vm::setUnits,
-                        onEnergyTargetChange = vm::setEnergyTarget,
-                        onFillWithSampleData = vm::fillWithSampleData,
-                        onDeleteAllData = vm::deleteAllData,
-                        onBack = { nav.popBackStack() },
-                    )
-                }
+        }
+
+        // Over everything, including the bottom bar and system bars.
+        celebration?.let {
+            CelebrationOverlay(it) {
+                celebration = null
+                afterCelebration?.invoke()
+                afterCelebration = null
             }
         }
     }
@@ -140,7 +320,7 @@ private fun DinerBottomBar(currentRoute: String?, onSelect: (TopDestination) -> 
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-            .background(c.ink)
+            .background(c.navBackground)
             .navigationBarsPadding()
             .height(76.dp)
             .padding(horizontal = 12.dp)
@@ -168,14 +348,14 @@ private fun DinerBottomBar(currentRoute: String?, onSelect: (TopDestination) -> 
                     Icon(
                         painterResource(dest.icon),
                         contentDescription = null,
-                        tint = if (selected) c.ink else c.navInactive,
+                        tint = if (selected) c.onAccent else c.navInactive,
                         modifier = Modifier.size(20.dp),
                     )
                 }
                 Text(
                     dest.label,
                     style = Diner.type.caption.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
-                    color = if (selected) c.background else c.navInactive,
+                    color = if (selected) c.onNavSelected else c.navInactive,
                 )
             }
         }

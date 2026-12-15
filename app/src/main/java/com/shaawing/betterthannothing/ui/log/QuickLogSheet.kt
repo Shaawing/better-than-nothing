@@ -1,0 +1,385 @@
+package com.shaawing.betterthannothing.ui.log
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.shaawing.betterthannothing.R
+import com.shaawing.betterthannothing.data.LogEntry
+import com.shaawing.betterthannothing.data.LogKind
+import com.shaawing.betterthannothing.data.db.FoodEntry
+import com.shaawing.betterthannothing.data.db.WorkoutEntry
+import com.shaawing.betterthannothing.data.db.MealSlot
+import com.shaawing.betterthannothing.data.db.RoughSize
+import com.shaawing.betterthannothing.ui.components.DinerButton
+import com.shaawing.betterthannothing.ui.components.DinerChip
+import com.shaawing.betterthannothing.ui.components.DinerLabel
+import com.shaawing.betterthannothing.ui.components.DinerTextField
+import com.shaawing.betterthannothing.ui.components.ShadowButton
+import com.shaawing.betterthannothing.ui.theme.Diner
+import com.shaawing.betterthannothing.ui.theme.DinerDimens
+import com.shaawing.betterthannothing.units.ENERGY_ENTRY_RANGE_KJ
+import com.shaawing.betterthannothing.units.UnitPreferences
+import com.shaawing.betterthannothing.units.WEIGHT_ENTRY_RANGE_KG
+import com.shaawing.betterthannothing.units.editableNumber
+import com.shaawing.betterthannothing.units.formatEnergy
+import com.shaawing.betterthannothing.units.parsePositiveNumber
+import kotlinx.coroutines.launch
+import java.time.LocalTime
+
+/** Callbacks for saving. All values are canonical (kJ, kg). */
+class QuickLogActions(
+    val logFood: (energyKj: Double?, rough: RoughSize?, meal: MealSlot, note: String?) -> Unit,
+    val logWeight: (kg: Double) -> Unit,
+    val logWorkout: (name: String, minutes: Int?) -> Unit,
+)
+
+private val DefaultWorkoutIdeas = listOf("Walk", "Run", "Gym", "Push day", "Pull day", "Legs")
+private val DurationChoices = listOf(15, 30, 45, 60, 90)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QuickLogSheet(
+    kind: LogKind,
+    units: UnitPreferences,
+    lastWeightKg: Double?,
+    recentWorkoutNames: List<String>,
+    actions: QuickLogActions,
+    onDismiss: () -> Unit,
+    /** Set to edit an existing entry instead of logging a new one: fields start filled in. */
+    editing: LogEntry? = null,
+    /** Shown as "Delete this entry" when editing. */
+    onDelete: (() -> Unit)? = null,
+) {
+    val c = Diner.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+
+    // Save, buzz, then slide the sheet away before removing it.
+    fun done(save: () -> Unit) {
+        save()
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = c.background,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            Box(
+                Modifier
+                    .padding(top = 12.dp, bottom = 4.dp)
+                    .size(width = 44.dp, height = 5.dp)
+                    .clip(CircleShape)
+                    .background(c.dashed),
+            )
+        },
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = DinerDimens.screenPadding)
+                .padding(top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            when (kind) {
+                LogKind.Food -> FoodContent(units, (editing as? LogEntry.Food)?.entry) { kj, rough, meal, note ->
+                    done { actions.logFood(kj, rough, meal, note) }
+                }
+                LogKind.Weight -> {
+                    val edited = (editing as? LogEntry.Weight)?.entry
+                    WeightContent(units, edited?.weightKg ?: lastWeightKg, isEdit = edited != null) { kg ->
+                        done { actions.logWeight(kg) }
+                    }
+                }
+                LogKind.Workout -> WorkoutContent(recentWorkoutNames, (editing as? LogEntry.Workout)?.entry) { name, minutes ->
+                    done { actions.logWorkout(name, minutes) }
+                }
+            }
+            if (editing != null && onDelete != null) {
+                TextButton(
+                    onClick = { done(onDelete) },
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                ) {
+                    Icon(painterResource(R.drawable.ic_delete), contentDescription = null, tint = c.ketchupStrong, modifier = Modifier.size(18.dp))
+                    Text("  Delete this entry", style = Diner.type.bodyStrong, color = c.ketchupStrong)
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Food
+
+@Composable
+private fun FoodContent(
+    units: UnitPreferences,
+    initial: FoodEntry?,
+    onLog: (energyKj: Double?, rough: RoughSize?, meal: MealSlot, note: String?) -> Unit,
+) {
+    val c = Diner.colors
+    val t = Diner.type
+    val energyUnit = units.energy
+    val isEdit = initial != null
+    // A typed number is prefilled; a rough guess shows as the placeholder (blank = keep the guess).
+    val typedBefore = initial?.energyKj?.takeIf { !initial.isEstimate }
+    var meal by rememberSaveable { mutableStateOf(initial?.meal ?: MealSlot.forTime(LocalTime.now())) }
+    var amount by rememberSaveable { mutableStateOf(typedBefore?.let { editableNumber(energyUnit.fromKj(it), 0) } ?: "") }
+    var note by rememberSaveable { mutableStateOf(initial?.note ?: "") }
+    var showError by rememberSaveable { mutableStateOf(false) }
+
+    val typedKj = parsePositiveNumber(amount)?.let(energyUnit::toKj)?.takeIf { it in ENERGY_ENTRY_RANGE_KJ }
+    fun submitTyped() {
+        when {
+            typedKj != null -> onLog(typedKj, null, meal, note)
+            isEdit && amount.isBlank() -> onLog(null, initial?.roughSize, meal, note) // keep the guess / "idk"
+            else -> showError = true
+        }
+    }
+
+    Text(if (isEdit) "Edit food" else "Log food", style = t.sectionTitle.copy(fontSize = 24.sp, lineHeight = 30.sp), color = c.ink)
+
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        MealSlot.entries.forEach { slot ->
+            DinerChip(
+                slot.label,
+                selected = meal == slot,
+                onClick = { meal = slot },
+                modifier = Modifier.weight(1f),
+                horizontalPadding = 4.dp,
+            )
+        }
+    }
+
+    DinerLabel("Quick guess · one tap")
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        RoughSize.entries.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEach { size ->
+                    val estimate = size.estimateKj
+                    ShadowButton(
+                        onClick = { onLog(null, size, meal, note) },
+                        container = if (estimate == null) c.mustard else c.surface,
+                        contentColor = if (estimate == null) c.onAccent else c.ink,
+                        modifier = Modifier.weight(1f).height(64.dp + DinerDimens.buttonShadow),
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            val ink = if (estimate == null) c.onAccent else c.ink
+                            Text(size.label, style = t.bodyStrong, color = ink)
+                            Text(
+                                if (estimate != null) "~${formatEnergy(estimate, energyUnit)} ${energyUnit.symbol}" else "still counts",
+                                style = t.caption,
+                                color = if (estimate == null) c.onAccent else c.textBodyMuted,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    DinerLabel("Or type it")
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+        DinerTextField(
+            value = amount,
+            onValueChange = { amount = it; showError = false },
+            label = "Energy in ${energyUnit.symbol}",
+            placeholder = initial?.energyKj?.takeIf { initial.isEstimate }?.let { "~${formatEnergy(it, energyUnit)}" }
+                ?: if (isEdit && initial?.energyKj == null) "?" else "0",
+            suffix = energyUnit.symbol,
+            textStyle = t.number,
+            isError = showError,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submitTyped() }),
+            modifier = Modifier.weight(1f),
+        )
+        DinerButton(if (isEdit) "Save" else "Log it", onClick = ::submitTyped, modifier = Modifier.width(110.dp))
+    }
+    if (showError) {
+        Text("That number looks off. Try something like 2,500.", style = t.bodySmall, color = c.ketchupStrong)
+    }
+    DinerTextField(
+        value = note,
+        onValueChange = { note = it },
+        label = "Note (optional)",
+        placeholder = "Note (optional), e.g. pad thai",
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+// ---------------------------------------------------------------- Weight
+
+@Composable
+private fun WeightContent(units: UnitPreferences, lastWeightKg: Double?, isEdit: Boolean, onLog: (kg: Double) -> Unit) {
+    val c = Diner.colors
+    val t = Diner.type
+    val unit = units.weight
+    var text by rememberSaveable {
+        mutableStateOf(lastWeightKg?.let { editableNumber(unit.fromKg(it), 1) } ?: "")
+    }
+    var showError by rememberSaveable { mutableStateOf(false) }
+
+    val kg = parsePositiveNumber(text)?.let(unit::toKg)?.takeIf { it in WEIGHT_ENTRY_RANGE_KG }
+    fun nudge(delta: Double) {
+        val current = parsePositiveNumber(text) ?: return
+        text = editableNumber((current + delta).coerceAtLeast(0.1), 1)
+        showError = false
+    }
+    fun submit() {
+        if (kg != null) onLog(kg) else showError = true
+    }
+
+    Text(if (isEdit) "Edit weight" else "Log weight", style = t.sectionTitle.copy(fontSize = 24.sp, lineHeight = 30.sp), color = c.ink)
+    Text(
+        when {
+            isEdit -> "Fix the number and save."
+            lastWeightKg != null -> "Starts at your last weigh-in. Nudge it and go."
+            else -> "Just the number. No judgement."
+        },
+        style = t.bodySmall,
+        color = c.textBodyMuted,
+    )
+
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        RoundStepButton("−", "Decrease by 0.1") { nudge(-0.1) }
+        DinerTextField(
+            value = text,
+            onValueChange = { text = it; showError = false },
+            label = "Weight in ${unit.symbol}",
+            placeholder = "0.0",
+            suffix = unit.symbol,
+            textStyle = t.heroLarge.copy(textAlign = TextAlign.Center),
+            isError = showError,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
+            modifier = Modifier.weight(1f),
+        )
+        RoundStepButton("+", "Increase by 0.1") { nudge(+0.1) }
+    }
+    if (showError) {
+        Text("That doesn't look like a weight. Check the number?", style = t.bodySmall, color = c.ketchupStrong)
+    }
+    DinerButton(if (isEdit) "Save" else "Log it", onClick = ::submit, container = c.mustard, contentColor = c.onAccent, modifier = Modifier.fillMaxWidth())
+}
+
+@Composable
+private fun RoundStepButton(symbol: String, description: String, onClick: () -> Unit) {
+    val c = Diner.colors
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .size(52.dp)
+            .clip(CircleShape)
+            .background(c.surface)
+            .border(DinerDimens.outline, c.ink, CircleShape)
+            .semantics { contentDescription = description },
+    ) {
+        Text(symbol, style = Diner.type.sectionTitle.copy(fontSize = 26.sp), color = c.ink)
+    }
+}
+
+// ---------------------------------------------------------------- Workout
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WorkoutContent(recentNames: List<String>, initial: WorkoutEntry?, onLog: (name: String, minutes: Int?) -> Unit) {
+    val c = Diner.colors
+    val t = Diner.type
+    val isEdit = initial != null
+    var name by rememberSaveable { mutableStateOf(initial?.name ?: "") }
+    var minutes by rememberSaveable { mutableStateOf(initial?.durationMinutes) }
+    // Keep an odd duration (e.g. 40) choosable when editing.
+    val durations = remember { (DurationChoices + listOfNotNull(initial?.durationMinutes)).distinct().sorted() }
+    val ideas = remember(recentNames) {
+        (recentNames + DefaultWorkoutIdeas).distinctBy { it.lowercase() }.take(8)
+    }
+
+    Text(if (isEdit) "Edit workout" else "Log workout", style = t.sectionTitle.copy(fontSize = 24.sp, lineHeight = 30.sp), color = c.ink)
+
+    DinerTextField(
+        value = name,
+        onValueChange = { name = it },
+        label = "Workout name",
+        placeholder = "What did you do?",
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ideas.forEach { idea ->
+            DinerChip(idea, selected = name.equals(idea, ignoreCase = true), onClick = { name = idea })
+        }
+    }
+
+    DinerLabel("How long? · optional")
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        durations.forEach { m ->
+            DinerChip(
+                "$m",
+                selected = minutes == m,
+                onClick = { minutes = if (minutes == m) null else m },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+    Text("minutes", style = t.caption, color = c.textMuted, modifier = Modifier.padding(start = 4.dp))
+
+    DinerButton(
+        if (isEdit) "Save" else "Log it",
+        onClick = { onLog(name.trim().ifEmpty { "Workout" }, minutes) },
+        container = c.mint,
+        contentColor = c.onAccent,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}

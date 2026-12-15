@@ -6,21 +6,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.shaawing.betterthannothing.ui.BtnApp
-import com.shaawing.betterthannothing.ui.theme.BetterThanNothingTheme
+import com.shaawing.betterthannothing.ui.BtnRoot
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Cream background up top (dark status icons); ink bottom bar (light nav icons).
+        // Transparent system bars; the theme sets icon colours to match what's behind them.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
-        setContent {
-            BetterThanNothingTheme {
-                BtnApp()
-            }
-        }
+        setContent { BtnRoot() } // BtnRoot applies the user's chosen theme
     }
 }

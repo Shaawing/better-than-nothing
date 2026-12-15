@@ -1,7 +1,9 @@
 package com.shaawing.betterthannothing.units
 
 import java.text.NumberFormat
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
@@ -36,3 +38,17 @@ fun formatDayHeader(date: LocalDate): String = date.format(dayHeaderFormat)
 
 /** e.g. "15 Dec" */
 fun formatShortDate(date: LocalDate): String = date.format(shortDateFormat)
+
+private val historyDayFormat = DateTimeFormatter.ofPattern("EEE d MMM", AuLocale)
+private val timeFormat = DateTimeFormatter.ofPattern("h:mm a", AuLocale)
+
+/** "Today", "Yesterday", or e.g. "Mon 14 Dec". */
+fun formatHistoryDay(date: LocalDate, today: LocalDate): String = when (date) {
+    today -> "Today"
+    today.minusDays(1) -> "Yesterday"
+    else -> date.format(historyDayFormat)
+}
+
+/** Local time of day, e.g. "12:30 pm". */
+fun formatTime(instant: Instant, zone: ZoneId = ZoneId.systemDefault()): String =
+    instant.atZone(zone).format(timeFormat).lowercase(AuLocale)

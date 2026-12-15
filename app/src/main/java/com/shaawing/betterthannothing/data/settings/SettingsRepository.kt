@@ -25,6 +25,8 @@ val ENERGY_TARGET_RANGE_KJ = 2_000.0..30_000.0
 data class UserSettings(
     val units: UnitPreferences = UnitPreferences.AustralianDefault,
     val energyTargetKj: Double = DEFAULT_ENERGY_TARGET_KJ,
+    /** Chosen colour theme (an `AppTheme` name); null until picked on first launch. */
+    val themeName: String? = null,
 )
 
 val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
@@ -42,8 +44,13 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
                     distance = prefs[DISTANCE_UNIT].toEnumOr(DistanceUnit.KM),
                 ),
                 energyTargetKj = prefs[ENERGY_TARGET_KJ] ?: DEFAULT_ENERGY_TARGET_KJ,
+                themeName = prefs[THEME],
             )
         }
+
+    suspend fun setTheme(name: String) {
+        dataStore.edit { it[THEME] = name }
+    }
 
     suspend fun setUnits(units: UnitPreferences) {
         dataStore.edit {
@@ -64,6 +71,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         val HEIGHT_UNIT = stringPreferencesKey("height_unit")
         val DISTANCE_UNIT = stringPreferencesKey("distance_unit")
         val ENERGY_TARGET_KJ = doublePreferencesKey("energy_target_kj")
+        val THEME = stringPreferencesKey("theme")
     }
 }
 

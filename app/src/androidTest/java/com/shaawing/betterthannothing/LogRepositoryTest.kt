@@ -3,6 +3,8 @@ package com.shaawing.betterthannothing
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.shaawing.betterthannothing.data.LogEntry
+import com.shaawing.betterthannothing.data.LogKind
 import com.shaawing.betterthannothing.data.LogRepository
 import com.shaawing.betterthannothing.data.db.BtnDatabase
 import com.shaawing.betterthannothing.data.db.MealSlot
@@ -73,12 +75,50 @@ class LogRepositoryTest {
     }
 
     @Test
+    fun undoDeletesJustThatEntry() = runTest {
+        val repo = repoAt(hour = 12)
+        val keep = repo.logFood(energyKj = 1_000.0)
+        val oops = repo.logFood(energyKj = 9_999.0)
+        repo.delete(LogKind.Food, oops)
+
+        val food = repo.observeToday(today).first().food
+        assertEquals(listOf(keep), food.map { it.id })
+    }
+
+    @Test
+    fun editsSaveAndDeletesCanBeUndoneExactly() = runTest {
+        val repo = repoAt(hour = 12)
+        repo.logFood(energyKj = 9_999.0, note = "oops")
+        val original = repo.observeToday(today).first().food.single()
+
+        repo.update(LogEntry.Food(original.copy(energyKj = 999.0, note = null)))
+        val edited = repo.observeToday(today).first().food.single()
+        assertEquals(999.0, edited.energyKj!!, 0.0)
+        assertNull(edited.note)
+        assertEquals(original.id, edited.id)
+
+        repo.delete(LogEntry.Food(edited))
+        assertTrue(repo.observeToday(today).first().food.isEmpty())
+        repo.restore(LogEntry.Food(edited))
+        assertEquals(edited, repo.observeToday(today).first().food.single()) // same id, same everything
+    }
+
+    @Test
+    fun recentWorkoutNamesAreDistinctAndNewestFirst() = runTest {
+        repoAt(hour = 7).logWorkout("Run")
+        repoAt(hour = 9).logWorkout("Legs")
+        repoAt(hour = 18).logWorkout("Run")
+
+        assertEquals(listOf("Run", "Legs"), repoAt(hour = 19).observeRecentWorkoutNames().first())
+    }
+
+    @Test
     fun sampleDataFillsTwoWeeksAndClearAllEmptiesIt() = runTest {
         val repo = repoAt(hour = 16)
         repo.replaceWithSampleData(today)
 
         val window = repo.observeWindow(today.minusDays(13), today).first()
-        assertEquals(11, window.weights.size)
+        assertEquals(8, window.weights.size) // a few weigh-ins are skipped on purpose
         assertEquals(6, window.workouts.size)
 
         repo.clearAll()
