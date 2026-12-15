@@ -57,7 +57,14 @@ class UnitsTest {
     @Test
     fun streakCountsConsecutiveDaysEndingToday() {
         assertEquals(4, currentStreak(listOf(true, false, true, true, true, true)))
-        assertEquals(0, currentStreak(listOf(true, true, false)))
         assertEquals(0, currentStreak(emptyList()))
+    }
+
+    @Test
+    fun unloggedTodayDoesNotBreakTheStreak() {
+        // Today (last) isn't logged yet, but the day isn't over.
+        assertEquals(2, currentStreak(listOf(false, true, true, false)))
+        // Yesterday missed as well: streak is gone.
+        assertEquals(0, currentStreak(listOf(true, true, false, false)))
     }
 }

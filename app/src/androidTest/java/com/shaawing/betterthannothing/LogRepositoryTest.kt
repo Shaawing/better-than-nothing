@@ -1,0 +1,88 @@
+package com.shaawing.betterthannothing
+
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.shaawing.betterthannothing.data.LogRepository
+import com.shaawing.betterthannothing.data.db.BtnDatabase
+import com.shaawing.betterthannothing.data.db.MealSlot
+import com.shaawing.betterthannothing.data.db.RoughSize
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** Runs on the phone against an in-memory database (never the real app's data). */
+@RunWith(AndroidJUnit4::class)
+class LogRepositoryTest {
+    private val zone = ZoneId.of("Australia/Sydney")
+    private val today = LocalDate.of(2026, 12, 15)
+
+    private lateinit var db: BtnDatabase
+
+    private fun repoAt(hour: Int): LogRepository {
+        val instant: Instant = today.atTime(hour, 0).atZone(zone).toInstant()
+        return LogRepository(db, Clock.fixed(instant, zone))
+    }
+
+    @Before
+    fun setUp() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        db = Room.inMemoryDatabaseBuilder(context, BtnDatabase::class.java).build()
+    }
+
+    @After
+    fun tearDown() = db.close()
+
+    @Test
+    fun loggedEntriesComeBackForTheirDay() = runTest {
+        val repo = repoAt(hour = 8)
+        repo.logFood(energyKj = 1_500.0)
+        repo.logWeight(82.4)
+        repo.logWorkout("  Push day ", durationMinutes = 45)
+
+        val data = repo.observeToday(today).first()
+        assertEquals(1, data.food.size)
+        assertEquals(MealSlot.BREKKIE, data.food.single().meal) // picked from the time of day
+        assertEquals(82.4, data.recentWeightsNewestFirst.single().weightKg, 0.0)
+        assertEquals("Push day", data.workouts.single().name) // trimmed
+
+        assertTrue(repo.observeToday(today.plusDays(1)).first().food.isEmpty())
+    }
+
+    @Test
+    fun roughGuessesStoreAnEstimateOrNothing() = runTest {
+        val repo = repoAt(hour = 19)
+        repo.logFood(energyKj = null, roughSize = RoughSize.MEAL)
+        repo.logFood(energyKj = null, roughSize = RoughSize.UNKNOWN)
+
+        val food = repo.observeToday(today).first().food
+        assertEquals(2_500.0, food[0].energyKj!!, 0.0)
+        assertTrue(food[0].isEstimate)
+        assertEquals(MealSlot.DINNER, food[0].meal)
+        assertNull(food[1].energyKj)
+    }
+
+    @Test
+    fun sampleDataFillsTwoWeeksAndClearAllEmptiesIt() = runTest {
+        val repo = repoAt(hour = 16)
+        repo.replaceWithSampleData(today)
+
+        val window = repo.observeWindow(today.minusDays(13), today).first()
+        assertEquals(11, window.weights.size)
+        assertEquals(6, window.workouts.size)
+
+        repo.clearAll()
+        val empty = repo.observeWindow(today.minusDays(13), today).first()
+        assertTrue(empty.food.isEmpty() && empty.weights.isEmpty() && empty.workouts.isEmpty())
+    }
+}

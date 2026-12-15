@@ -40,7 +40,7 @@ fun ProgressScreen(summary: ProgressSummary, units: UnitPreferences, modifier: M
     val c = Diner.colors
     val t = Diner.type
     val weightUnit = units.weight
-    val chartValues = remember(summary.weightsKg, weightUnit) { summary.weightsKg.map(weightUnit::fromKg) }
+    val chartValues = remember(summary.weights, weightUnit) { summary.weights.map { weightUnit.fromKg(it.weightKg) } }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -57,29 +57,35 @@ fun ProgressScreen(summary: ProgressSummary, units: UnitPreferences, modifier: M
         DinerCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp)) {
             Text("Weigh Better Than Nothing", style = t.cardTitle, color = c.ink)
             Spacer(Modifier.height(8.dp))
-            if (summary.weightsKg.isNotEmpty()) {
-                val first = summary.weightsKg.first()
-                val last = summary.weightsKg.last()
+            if (summary.weights.isNotEmpty()) {
+                val first = summary.weights.first()
+                val last = summary.weights.last()
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "${formatWeight(last, weightUnit)} ${weightUnit.symbol}",
+                        "${formatWeight(last.weightKg, weightUnit)} ${weightUnit.symbol}",
                         style = t.heroLarge,
                         color = c.ink,
                         modifier = Modifier.alignByBaseline(),
                     )
-                    Text(
-                        "${formatWeightDelta(last - first, weightUnit)} ${weightUnit.symbol} since ${formatShortDate(summary.days.first().date)}",
-                        style = t.bodySmall.copy(fontWeight = t.bodyStrong.fontWeight),
-                        color = c.mintStrong,
-                        modifier = Modifier.alignByBaseline(),
-                    )
+                    if (summary.weights.size > 1) {
+                        Text(
+                            "${formatWeightDelta(last.weightKg - first.weightKg, weightUnit)} ${weightUnit.symbol} since ${formatShortDate(first.date)}",
+                            style = t.bodySmall.copy(fontWeight = t.bodyStrong.fontWeight),
+                            color = c.mintStrong,
+                            modifier = Modifier.alignByBaseline(),
+                        )
+                    }
                 }
-                Spacer(Modifier.height(8.dp))
-                WeightChart(chartValues)
-                Spacer(Modifier.height(6.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(formatShortDate(summary.days.first().date), style = t.caption, color = c.textMuted)
-                    Text(formatShortDate(summary.days.last().date), style = t.caption, color = c.textMuted)
+                if (summary.weights.size > 1) {
+                    Spacer(Modifier.height(8.dp))
+                    WeightChart(chartValues)
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(formatShortDate(first.date), style = t.caption, color = c.textMuted)
+                        Text(formatShortDate(last.date), style = t.caption, color = c.textMuted)
+                    }
+                } else {
+                    Text("One weigh-in so far. The chart shows up after two.", style = t.bodySmall, color = c.textBodyMuted)
                 }
             } else {
                 Text("No weigh-ins yet. One is better than nothing.", style = t.bodySmall, color = c.textBodyMuted)
@@ -104,7 +110,12 @@ fun ProgressScreen(summary: ProgressSummary, units: UnitPreferences, modifier: M
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatTile("Avg energy", "${formatEnergy(summary.averageEnergyKj, units.energy)} ${units.energy.symbol}", Modifier.weight(1f))
+            val avg = summary.averageEnergyKj
+            StatTile(
+                "Avg energy",
+                if (avg != null) "${formatEnergy(avg, units.energy)} ${units.energy.symbol}" else "—",
+                Modifier.weight(1f),
+            )
             StatTile("Workouts", summary.workoutCount.toString(), Modifier.weight(1f))
         }
     }
@@ -114,6 +125,6 @@ fun ProgressScreen(summary: ProgressSummary, units: UnitPreferences, modifier: M
 @Composable
 private fun ProgressPreview() {
     BetterThanNothingTheme {
-        ProgressScreen(SampleData.progress(), UnitPreferences())
+        ProgressScreen(SampleData.progressSummary(), UnitPreferences())
     }
 }

@@ -1,37 +1,94 @@
 package com.shaawing.betterthannothing.data
 
+import com.shaawing.betterthannothing.data.db.FoodEntry
+import com.shaawing.betterthannothing.data.db.MealSlot
+import com.shaawing.betterthannothing.data.db.WeightEntry
+import com.shaawing.betterthannothing.data.db.WorkoutEntry
+import com.shaawing.betterthannothing.data.settings.DEFAULT_ENERGY_TARGET_KJ
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 
-/** Mock data for the UI until Room storage is wired up. */
+/**
+ * Two weeks of believable logs ending on a given day. Used by Settings ›
+ * "Fill with sample data" and by Compose previews. Today matches the Diner mockup.
+ */
 object SampleData {
 
-    private val twoWeeksOfWeightsKg = listOf(
+    data class Entries(
+        val food: List<FoodEntry>,
+        val weights: List<WeightEntry>,
+        val workouts: List<WorkoutEntry>,
+    )
+
+    /** Oldest first; '0' days have no logs at all (missed trophies). */
+    private const val LOGGED_PATTERN = "11011101101111"
+
+    private val weightsKg = listOf(
         84.4, 84.3, 84.2, 84.3, 83.9, 83.8, 83.9,
         83.5, 83.4, 83.5, 83.1, 83.0, 82.9, 82.7,
     )
 
-    private const val LOGGED_PATTERN = "11011101101111"
-
-    fun today(date: LocalDate = LocalDate.now()) = TodaySummary(
-        date = date,
-        targetKj = 9_200.0,
-        meals = listOf(
-            Meal("Brekkie", 1_760.0),
-            Meal("Lunch", 3_260.0),
-            Meal("Snacks", 1_840.0),
-        ),
-        weightKg = twoWeeksOfWeightsKg.last(),
-        weightWeekDeltaKg = twoWeeksOfWeightsKg.last() - twoWeeksOfWeightsKg[twoWeeksOfWeightsKg.size - 8],
-        recentWeightsKg = twoWeeksOfWeightsKg.takeLast(7),
-        workout = WorkoutSummary(name = "Push day", minutes = 45, exercises = 6),
+    private val workoutDays = mapOf(
+        // Keys are indexes into LOGGED_PATTERN and must be '1' days.
+        1 to ("Pull day" to 40), 4 to ("Legs" to 50), 7 to ("Run" to 30),
+        8 to ("Push day" to 45), 11 to ("Pull day" to null), 13 to ("Push day" to 45),
     )
 
-    fun progress(today: LocalDate = LocalDate.now()) = ProgressSummary(
-        days = LOGGED_PATTERN.mapIndexed { i, c ->
-            DayLog(date = today.minusDays((LOGGED_PATTERN.length - 1 - i).toLong()), logged = c == '1')
-        },
-        weightsKg = twoWeeksOfWeightsKg,
-        averageEnergyKj = 8_290.0,
-        workoutCount = 6,
-    )
+    fun entries(today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Entries {
+        val food = mutableListOf<FoodEntry>()
+        val weights = mutableListOf<WeightEntry>()
+        val workouts = mutableListOf<WorkoutEntry>()
+        val lastIndex = LOGGED_PATTERN.lastIndex
+
+        LOGGED_PATTERN.forEachIndexed { i, flag ->
+            if (flag != '1') return@forEachIndexed
+            val day = today.minusDays((lastIndex - i).toLong())
+            fun at(hour: Int, minute: Int = 0) = day.atTime(LocalTime.of(hour, minute)).atZone(zone).toInstant()
+
+            weights += WeightEntry(day = day, loggedAt = at(7, 5), weightKg = weightsKg[i])
+
+            if (i == lastIndex) {
+                // Today: matches the mockup (6,860 kJ so far, no dinner yet).
+                food += FoodEntry(day = day, loggedAt = at(8), meal = MealSlot.BREKKIE, energyKj = 1_760.0)
+                food += FoodEntry(day = day, loggedAt = at(12, 30), meal = MealSlot.LUNCH, energyKj = 3_260.0)
+                food += FoodEntry(day = day, loggedAt = at(15), meal = MealSlot.SNACKS, energyKj = 1_840.0)
+            } else {
+                val wobble = ((i * 37) % 9 - 4) * 120.0
+                food += FoodEntry(day = day, loggedAt = at(8), meal = MealSlot.BREKKIE, energyKj = 1_800.0 + wobble)
+                food += FoodEntry(day = day, loggedAt = at(12, 30), meal = MealSlot.LUNCH, energyKj = 2_900.0)
+                if (i == 5) {
+                    // A rough guess, to show it still counts.
+                    food += FoodEntry(day = day, loggedAt = at(19), meal = MealSlot.DINNER, energyKj = null, note = "Ate a lot, idk")
+                } else {
+                    food += FoodEntry(day = day, loggedAt = at(19), meal = MealSlot.DINNER, energyKj = 3_400.0 - wobble)
+                }
+            }
+
+            workoutDays[i]?.let { (name, minutes) ->
+                workouts += WorkoutEntry(day = day, loggedAt = at(17, 30), name = name, durationMinutes = minutes)
+            }
+        }
+        return Entries(food, weights, workouts)
+    }
+
+    // --- Preview helpers ---
+
+    fun todaySummary(today: LocalDate = LocalDate.now()): TodaySummary {
+        val e = entries(today)
+        return buildTodaySummary(
+            todayDataOf(
+                date = today,
+                food = e.food.filter { it.day == today },
+                workouts = e.workouts.filter { it.day == today },
+                weightsNewestFirst = e.weights.sortedByDescending { it.loggedAt },
+            ),
+            targetKj = DEFAULT_ENERGY_TARGET_KJ,
+        )
+    }
+
+    fun progressSummary(today: LocalDate = LocalDate.now()): ProgressSummary {
+        val e = entries(today)
+        return buildProgressSummary(today, 14, LogWindow(today.minusDays(13), today, e.food, e.weights, e.workouts))
+    }
 }

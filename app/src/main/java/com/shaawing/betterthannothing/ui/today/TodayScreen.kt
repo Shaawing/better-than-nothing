@@ -24,8 +24,15 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.shaawing.betterthannothing.R
 import com.shaawing.betterthannothing.data.LogKind
+import com.shaawing.betterthannothing.data.MealTotal
 import com.shaawing.betterthannothing.data.SampleData
 import com.shaawing.betterthannothing.data.TodaySummary
+import com.shaawing.betterthannothing.data.WorkoutSummary
+import com.shaawing.betterthannothing.data.buildTodaySummary
+import com.shaawing.betterthannothing.data.settings.DEFAULT_ENERGY_TARGET_KJ
+import com.shaawing.betterthannothing.data.todayDataOf
+import com.shaawing.betterthannothing.units.EnergyUnit
+import java.time.LocalDate
 import com.shaawing.betterthannothing.ui.components.BetterThanNothingBadge
 import com.shaawing.betterthannothing.ui.components.DashedHintCard
 import com.shaawing.betterthannothing.ui.components.DinerCard
@@ -107,9 +114,13 @@ fun TodayScreen(
                 ) {
                     val delta = summary.weightWeekDeltaKg
                     Text(
-                        text = if (delta != null) "${formatWeightDelta(delta, units.weight)} ${units.weight.symbol}/wk" else "Not logged yet",
+                        text = when {
+                            delta != null -> "${formatWeightDelta(delta, units.weight)} ${units.weight.symbol}/wk"
+                            weight != null -> "No trend yet"
+                            else -> "Not logged yet"
+                        },
                         style = t.captionStrong,
-                        color = c.mintStrong,
+                        color = if (delta != null) c.mintStrong else c.textMuted,
                     )
                     Sparkline(summary.recentWeightsKg, color = c.mintStrong)
                 }
@@ -130,7 +141,7 @@ fun TodayScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (workout != null) "${workout.minutes} min · ${workout.exercises} lifts" else "Counts if you say so",
+                    text = workoutSubtitle(workout),
                     style = t.captionStrong.copy(fontWeight = t.caption.fontWeight),
                     color = c.textMuted,
                 )
@@ -184,10 +195,13 @@ private fun EnergyCard(summary: TodaySummary, units: UnitPreferences) {
                     )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (summary.meals.isEmpty()) {
+                        Text("Nothing yet", style = t.bodySmall, color = c.textMuted)
+                    }
                     summary.meals.forEach { meal ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(meal.name, style = t.bodySmall, color = c.ink)
-                            Text(formatEnergy(meal.energyKj, unit), style = t.bodySmall.copy(fontWeight = t.bodyStrong.fontWeight), color = c.ink)
+                            Text(meal.slot.label, style = t.bodySmall, color = c.ink)
+                            Text(mealEnergyText(meal, unit), style = t.bodySmall.copy(fontWeight = t.bodyStrong.fontWeight), color = c.ink)
                         }
                     }
                 }
@@ -196,10 +210,39 @@ private fun EnergyCard(summary: TodaySummary, units: UnitPreferences) {
     }
 }
 
-@Preview(showBackground = true, backgroundColor = 0xFFFBF3E4, widthDp = 390, heightDp = 844)
+/** "1,760", "?" when only unknown entries, "1,760+" when some are unknown. */
+private fun mealEnergyText(meal: MealTotal, unit: EnergyUnit): String = when {
+    meal.hasUnknown && meal.energyKj == 0.0 -> "?"
+    meal.hasUnknown -> "${formatEnergy(meal.energyKj, unit)}+"
+    else -> formatEnergy(meal.energyKj, unit)
+}
+
+private fun workoutSubtitle(workout: WorkoutSummary?): String {
+    if (workout == null) return "Counts if you say so"
+    val parts = buildList {
+        if (workout.count > 1) add("${workout.count} workouts")
+        workout.totalMinutes?.let { add("$it min") }
+    }
+    return parts.joinToString(" · ").ifEmpty { "Done. Nice." }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFFFBF3E4, widthDp = 360, heightDp = 760)
 @Composable
 private fun TodayPreview() {
     BetterThanNothingTheme {
-        TodayScreen(SampleData.today(), UnitPreferences(), onLog = {}, onOpenSettings = {})
+        TodayScreen(SampleData.todaySummary(), UnitPreferences(), onLog = {}, onOpenSettings = {})
+    }
+}
+
+@Preview(name = "Empty day", showBackground = true, backgroundColor = 0xFFFBF3E4, widthDp = 360, heightDp = 760)
+@Composable
+private fun TodayEmptyPreview() {
+    BetterThanNothingTheme {
+        TodayScreen(
+            buildTodaySummary(todayDataOf(LocalDate.now()), DEFAULT_ENERGY_TARGET_KJ),
+            UnitPreferences(),
+            onLog = {},
+            onOpenSettings = {},
+        )
     }
 }

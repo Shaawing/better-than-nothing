@@ -27,11 +27,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,23 +37,19 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.shaawing.betterthannothing.R
-import com.shaawing.betterthannothing.data.SampleData
 import com.shaawing.betterthannothing.ui.history.HistoryScreen
 import com.shaawing.betterthannothing.ui.progress.ProgressScreen
 import com.shaawing.betterthannothing.ui.settings.SettingsScreen
 import com.shaawing.betterthannothing.ui.theme.Diner
 import com.shaawing.betterthannothing.ui.today.TodayScreen
-import com.shaawing.betterthannothing.units.DistanceUnit
-import com.shaawing.betterthannothing.units.EnergyUnit
-import com.shaawing.betterthannothing.units.HeightUnit
-import com.shaawing.betterthannothing.units.UnitPreferences
-import com.shaawing.betterthannothing.units.WeightUnit
 import kotlinx.coroutines.launch
 
 private enum class TopDestination(val route: String, val label: String, @DrawableRes val icon: Int) {
@@ -72,16 +65,6 @@ fun BtnApp() {
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
-
-    // Mock: unit choices live in memory for now; move to DataStore with the data layer.
-    var weightUnit by rememberSaveable { mutableStateOf(WeightUnit.KG) }
-    var energyUnit by rememberSaveable { mutableStateOf(EnergyUnit.KJ) }
-    var heightUnit by rememberSaveable { mutableStateOf(HeightUnit.CM) }
-    var distanceUnit by rememberSaveable { mutableStateOf(DistanceUnit.KM) }
-    val units = UnitPreferences(weightUnit, energyUnit, heightUnit, distanceUnit)
-
-    val today = remember { SampleData.today() }
-    val progress = remember { SampleData.progress() }
 
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -110,31 +93,41 @@ fun BtnApp() {
             exitTransition = { fadeOut(tween(150)) },
         ) {
             composable(TopDestination.Today.route) {
-                TodayScreen(
-                    summary = today,
-                    units = units,
-                    onLog = { kind ->
-                        scope.launch {
-                            snackbar.currentSnackbarData?.dismiss()
-                            snackbar.showSnackbar("${kind.label} logging isn't built yet. This screen is better than nothing.")
-                        }
-                    },
-                    onOpenSettings = { nav.navigate(SETTINGS_ROUTE) { launchSingleTop = true } },
-                )
+                val vm: TodayViewModel = viewModel(factory = TodayViewModel.Factory)
+                val state by vm.state.collectAsStateWithLifecycle()
+                state?.let { s ->
+                    TodayScreen(
+                        summary = s.summary,
+                        units = s.units,
+                        onLog = { kind ->
+                            scope.launch {
+                                snackbar.currentSnackbarData?.dismiss()
+                                snackbar.showSnackbar("${kind.label} logging is coming next. For now, try Settings › Fill with sample data.")
+                            }
+                        },
+                        onOpenSettings = { nav.navigate(SETTINGS_ROUTE) { launchSingleTop = true } },
+                    )
+                }
             }
             composable(TopDestination.History.route) { HistoryScreen() }
-            composable(TopDestination.Progress.route) { ProgressScreen(progress, units) }
+            composable(TopDestination.Progress.route) {
+                val vm: ProgressViewModel = viewModel(factory = ProgressViewModel.Factory)
+                val state by vm.state.collectAsStateWithLifecycle()
+                state?.let { s -> ProgressScreen(s.summary, s.units) }
+            }
             composable(SETTINGS_ROUTE) {
-                SettingsScreen(
-                    units = units,
-                    onUnitsChange = {
-                        weightUnit = it.weight
-                        energyUnit = it.energy
-                        heightUnit = it.height
-                        distanceUnit = it.distance
-                    },
-                    onBack = { nav.popBackStack() },
-                )
+                val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory)
+                val settings by vm.state.collectAsStateWithLifecycle()
+                settings?.let { s ->
+                    SettingsScreen(
+                        settings = s,
+                        onUnitsChange = vm::setUnits,
+                        onEnergyTargetChange = vm::setEnergyTarget,
+                        onFillWithSampleData = vm::fillWithSampleData,
+                        onDeleteAllData = vm::deleteAllData,
+                        onBack = { nav.popBackStack() },
+                    )
+                }
             }
         }
     }

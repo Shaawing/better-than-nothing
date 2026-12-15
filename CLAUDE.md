@@ -23,9 +23,19 @@ These decide every feature and UI question. If a change would break one, flag it
 ## Tech stack (confirmed)
 
 - Kotlin, Jetpack Compose (Material 3 as a base, heavily re-themed), a single-activity app with Compose Navigation.
-- Room for local storage, to be added when the data layer is built. Unit preferences will move to DataStore then.
+- **Room** (with KSP) stores log entries, and **DataStore Preferences** stores settings (units, daily energy target). Manual DI: `BtnApplication` owns an `AppContainer`. ViewModels use `viewModelFactory` and read the container from `APPLICATION_KEY`.
 - Offline-first, with all data on the device. No accounts and no backend.
-- Versions live in `gradle/libs.versions.toml`: AGP 8.7.2, Kotlin 2.1.0, Gradle 8.10.2, Compose BOM 2024.12.01, compileSdk/targetSdk 35, **minSdk 26**.
+- Versions live in `gradle/libs.versions.toml`: AGP 8.7.2, Kotlin 2.1.0, KSP 2.1.0-1.0.29, Room 2.6.1, Gradle 8.10.2, Compose BOM 2024.12.01, compileSdk/targetSdk 35, **minSdk 26**.
+
+## Data model
+
+- Tables `food_entries`, `weight_entries` and `workout_entries` (see `data/db/Entities.kt`). Each row has `day` (local date, indexed) and `loggedAt` (Instant).
+- Units are canonical: kJ, kg and minutes. `FoodEntry.energyKj` is **nullable**: an unknown "ate a lot, idk" entry still counts as a log. Rough-size guesses store an estimate with `isEstimate = true`.
+- `MealSlot` is picked automatically from the time of day. Enums are stored by name, so **never rename an enum constant without a migration**.
+- The schema JSON is exported to `app/schemas/` and committed. **Any entity change needs a version bump and a migration**, because real user data must never be wiped.
+- Screen summaries come from pure functions in `data/Summaries.kt` (unit-tested). Streaks don't break until a day is over: an unlogged *today* is skipped.
+- The default energy target is 8,700 kJ, the AU food-label reference.
+- Settings › Developer has "Fill with sample data" and "Delete all data", for testing until the logging flows exist.
 - Package and applicationId: `com.shaawing.betterthannothing`.
 
 ## Project layout
@@ -52,7 +62,8 @@ app/src/main/res/font/     fraunces_extrabold.ttf, dm_sans_{regular,medium,bold}
 
 ## Building and running
 
-- Tests: `./gradlew testDebugUnitTest`
+- JVM tests: `./gradlew testDebugUnitTest` (units, formatting, summaries).
+- On-device tests: `./gradlew connectedDebugAndroidTest` (Room, in-memory). Debug builds use applicationId suffix **`.debug`** (label "BTN Debug"), so these tests install and uninstall a separate app and **never touch the real app's data**. Keep it that way.
 - **Test on the user's real phone**, a Samsung Galaxy S10+ (SM-G975F, Android 12 / API 31), connected over USB with adb.
 - To judge smoothness, install a **release** build, since Compose debug builds are much slower: `./gradlew assembleRelease && adb install -r app/build/outputs/apk/release/app-release.apk`. Release builds are minified and signed with the debug key, which is fine for sideloading.
 - Launch: `adb shell am start -n com.shaawing.betterthannothing/.MainActivity`
@@ -125,9 +136,9 @@ Dark mode isn't designed yet. It's an open question, so don't invent one without
 
 - **Today:** date and title, a "Better than nothing" badge (shown once anything is logged), the energy plate card with a per-meal breakdown, weight and workout summary cards, three big quick-log buttons (Food = ketchup, Weight = mustard, Workout = mint), and a dashed hint card.
 - **Progress:** the "Weigh Better Than Nothing" chart, the trophy shelf with a streak badge, and average energy and workout-count tiles.
-- **Settings** (opened from the sliders icon on Today): segmented unit pickers (kg|lb, kJ|kcal, cm|ft/in, km|mi) and a "Reset to Australian defaults" button. It was built without a mockup, in the Diner style.
+- **Settings** (opened from the sliders icon on Today): a daily energy target stepper (100 kJ or 25 kcal steps), segmented unit pickers (kg|lb, kJ|kcal, cm|ft/in, km|mi), "Reset to Australian defaults", and the Developer card. It was built without a mockup, in the Diner style. All settings persist.
 - **History** is a placeholder and isn't designed yet.
-- Quick-log buttons only show a snackbar so far. Real logging flows and Room storage are next.
+- Today and Progress read real stored data and have empty states. Quick-log buttons only show a snackbar so far. The bottom-sheet logging flows are next (`LogRepository.logFood/logWeight/logWorkout` already exist and are tested).
 
 ## Repo and workflow
 

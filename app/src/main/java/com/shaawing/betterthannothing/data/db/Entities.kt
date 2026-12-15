@@ -1,0 +1,72 @@
+package com.shaawing.betterthannothing.data.db
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+
+/*
+ * Canonical storage units: energy in kJ, weight in kg, durations in minutes.
+ * `day` is the local calendar day the entry belongs to (indexed for per-day queries);
+ * `loggedAt` is the exact moment it was logged.
+ * Room stores enums by name, so never rename an enum constant without a migration.
+ */
+
+enum class MealSlot(val label: String) {
+    BREKKIE("Brekkie"),
+    LUNCH("Lunch"),
+    DINNER("Dinner"),
+    SNACKS("Snacks");
+
+    companion object {
+        /** Best guess from the time of day, so the user never has to pick. */
+        fun forTime(time: LocalTime): MealSlot = when (time.hour) {
+            in 4..10 -> BREKKIE
+            in 11..14 -> LUNCH
+            in 17..21 -> DINNER
+            else -> SNACKS
+        }
+    }
+}
+
+/** Rough-guess food sizes. Estimates are deliberately round numbers. */
+enum class RoughSize(val label: String, val estimateKj: Double?) {
+    SNACK("Small snack", 600.0),
+    MEAL("Meal", 2_500.0),
+    BIG("Big feed", 4_000.0),
+    UNKNOWN("Ate a lot, idk", null),
+}
+
+@Entity(tableName = "food_entries", indices = [Index("day")])
+data class FoodEntry(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val day: LocalDate,
+    val loggedAt: Instant,
+    val meal: MealSlot,
+    /** kJ. Null when unknown ("ate a lot, idk"): it still counts as a log. */
+    val energyKj: Double?,
+    /** True when [energyKj] came from a [RoughSize] guess rather than a typed number. */
+    val isEstimate: Boolean = false,
+    val roughSize: RoughSize? = null,
+    val note: String? = null,
+)
+
+@Entity(tableName = "weight_entries", indices = [Index("day")])
+data class WeightEntry(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val day: LocalDate,
+    val loggedAt: Instant,
+    val weightKg: Double,
+)
+
+@Entity(tableName = "workout_entries", indices = [Index("day")])
+data class WorkoutEntry(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val day: LocalDate,
+    val loggedAt: Instant,
+    val name: String,
+    val durationMinutes: Int? = null,
+    val note: String? = null,
+)
