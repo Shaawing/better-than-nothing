@@ -6,6 +6,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.shaawing.betterthannothing.data.db.BtnDatabase
 import com.shaawing.betterthannothing.data.db.MIGRATION_1_2
 import com.shaawing.betterthannothing.data.db.MIGRATION_2_3
+import com.shaawing.betterthannothing.data.db.MIGRATION_3_4
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -83,5 +84,30 @@ class MigrationTest {
             c.moveToNext()
             assertEquals("Pad thai", c.getString(0))
         }
+    }
+
+    @Test
+    fun v3ToV4AddsWorkoutDetailsAndKeepsOldWorkouts() {
+        helper.createDatabase(dbName, 3).apply {
+            execSQL("INSERT INTO workout_entries (id, day, loggedAt, name, durationMinutes, note) VALUES (1, 20000, 0, 'Push day', 45, NULL)")
+            execSQL("INSERT INTO favourites (kind, `key`, name, energyKj, isEstimate, durationMinutes, starredAt) VALUES ('Workout', 'run', 'Run', NULL, 0, 30, 0)")
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(dbName, 4, true, MIGRATION_3_4)
+
+        db.query("SELECT name, durationMinutes, exerciseId, sets, reps, loadKg FROM workout_entries").use { c ->
+            c.moveToNext()
+            assertEquals("Push day", c.getString(0))
+            assertEquals(45, c.getInt(1))
+            assertEquals(listOf(true, true, true, true), (2..5).map { c.isNull(it) })
+        }
+        db.query("SELECT name, durationMinutes, exerciseId FROM favourites").use { c ->
+            c.moveToNext()
+            assertEquals("Run", c.getString(0))
+            assertEquals(30, c.getInt(1))
+            assertEquals(true, c.isNull(2))
+        }
+        db.execSQL("INSERT INTO workout_entries (day, loggedAt, name, exerciseId, sets, reps, loadKg) VALUES (20001, 1, 'Bench press', 'bench_press', 3, 8, 40.0)")
     }
 }

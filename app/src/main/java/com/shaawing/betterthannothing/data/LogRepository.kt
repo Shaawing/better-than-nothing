@@ -106,15 +106,22 @@ class LogRepository(
         return dao.insertWeight(WeightEntry(day = onDay, loggedAt = at, weightKg = weightKg))
     }
 
-    suspend fun logWorkout(name: String, durationMinutes: Int? = null, note: String? = null, day: LocalDate? = null): Long {
+    suspend fun logWorkout(name: String, durationMinutes: Int? = null, note: String? = null, day: LocalDate? = null): Long =
+        logWorkout(WorkoutLog(name, durationMinutes), note, day)
+
+    suspend fun logWorkout(log: WorkoutLog, note: String? = null, day: LocalDate? = null): Long {
         val (onDay, at) = stamp(day, LocalTime.of(17, 30))
         return dao.insertWorkout(
             WorkoutEntry(
                 day = onDay,
                 loggedAt = at,
-                name = name.trim(),
-                durationMinutes = durationMinutes,
+                name = log.name.trim(),
+                durationMinutes = log.minutes,
                 note = note?.takeIf { it.isNotBlank() },
+                exerciseId = log.exerciseId,
+                sets = log.sets,
+                reps = log.reps,
+                loadKg = log.loadKg,
             ),
         )
     }
@@ -144,6 +151,9 @@ class LogRepository(
             is LogEntry.Workout -> dao.insertWorkout(entry.entry)
         }
     }
+
+    /** Every weigh-in ever, oldest first. */
+    fun observeAllWeights(): Flow<List<WeightEntry>> = dao.allWeights()
 
     /** The most recent weigh-in, however old (for the energy estimate). */
     fun observeLatestWeightKg(): Flow<Double?> =

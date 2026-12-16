@@ -1,6 +1,11 @@
 package com.shaawing.betterthannothing.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import com.shaawing.betterthannothing.data.WeightPoint
+import java.time.LocalDate
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -87,5 +92,82 @@ fun Sparkline(
             color,
             style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
+    }
+}
+
+/**
+ * Weight over real time: x is the date between [from] and [to] (so gaps between weigh-ins show as
+ * gaps), y is padded around the values. Tap or drag to pick the nearest weigh-in ([onSelect]);
+ * the picked one gets the mustard dot, otherwise the latest does.
+ */
+@Composable
+fun WeightHistoryChart(
+    points: List<WeightPoint>,
+    from: LocalDate,
+    to: LocalDate,
+    /** Values in the display unit, one per point. */
+    values: List<Double>,
+    selected: Int?,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier.fillMaxWidth().height(180.dp),
+    /** The y-range used (display unit), so the caller can label the axis. */
+    yRange: Pair<Double, Double>,
+) {
+    val c = Diner.colors
+    val totalDays = (to.toEpochDay() - from.toEpochDay()).coerceAtLeast(1).toFloat()
+    fun xOf(i: Int, width: Float, inset: Float) =
+        inset + (width - inset * 2) * ((points[i].date.toEpochDay() - from.toEpochDay()) / totalDays)
+    fun nearest(x: Float, width: Float, inset: Float): Int? =
+        points.indices.minByOrNull { kotlin.math.abs(xOf(it, width, inset) - x) }
+
+    Canvas(
+        modifier
+            .pointerInput(points, from, to) {
+                detectTapGestures { pos -> nearest(pos.x, size.width.toFloat(), 8.dp.toPx())?.let(onSelect) }
+            }
+            .pointerInput(points, from, to) {
+                detectHorizontalDragGestures { change, _ ->
+                    nearest(change.position.x, size.width.toFloat(), 8.dp.toPx())?.let(onSelect)
+                }
+            },
+    ) {
+        val (lo, hi) = yRange
+        val range = (hi - lo).takeIf { it > 0 } ?: 1.0
+        val inset = 8.dp.toPx()
+        fun yOf(v: Double) = (size.height * (1 - (v - lo) / range)).toFloat()
+
+        val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
+        listOf(0f, 0.5f, 1f).forEach { f ->
+            val y = (size.height * f).coerceIn(1f, size.height - 1f)
+            drawLine(c.track, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx(), pathEffect = dash)
+        }
+        if (points.isEmpty()) return@Canvas
+
+        val line = Path().apply {
+            points.indices.forEach { i ->
+                val x = xOf(i, size.width, inset)
+                val y = yOf(values[i])
+                if (i == 0) moveTo(x, y) else lineTo(x, y)
+            }
+        }
+        if (points.size > 1) {
+            val fill = Path().apply {
+                addPath(line)
+                lineTo(xOf(points.lastIndex, size.width, inset), size.height)
+                lineTo(xOf(0, size.width, inset), size.height)
+                close()
+            }
+            drawPath(fill, c.ketchupWash)
+            drawPath(line, c.ketchupStrong, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+        // Small dots while there's room for them.
+        if (points.size <= 60) {
+            points.indices.forEach { i -> drawCircle(c.ketchupStrong, radius = 2.5.dp.toPx(), center = Offset(xOf(i, size.width, inset), yOf(values[i]))) }
+        }
+        val pick = selected?.takeIf { it in points.indices } ?: points.lastIndex
+        val at = Offset(xOf(pick, size.width, inset), yOf(values[pick]))
+        if (selected != null) drawLine(c.ink, Offset(at.x, 0f), Offset(at.x, size.height), strokeWidth = 1.dp.toPx(), pathEffect = dash)
+        drawCircle(c.mustard, radius = 6.dp.toPx(), center = at)
+        drawCircle(c.ink, radius = 6.dp.toPx(), center = at, style = Stroke(width = 2.dp.toPx()))
     }
 }

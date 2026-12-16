@@ -21,6 +21,9 @@ import com.shaawing.betterthannothing.data.HistoryDay
 import com.shaawing.betterthannothing.data.RecentMeal
 import com.shaawing.betterthannothing.data.RecentWorkout
 import com.shaawing.betterthannothing.data.Usuals
+import com.shaawing.betterthannothing.data.WeightPoint
+import com.shaawing.betterthannothing.data.weightPoints
+import com.shaawing.betterthannothing.data.WorkoutLog
 import com.shaawing.betterthannothing.data.Profile
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -127,7 +130,7 @@ class TodayViewModel(private val logs: LogRepository, private val settings: Sett
 
     fun logWeight(kg: Double) = save(LogKind.Weight) { logs.logWeight(kg) }
 
-    fun logWorkout(name: String, minutes: Int?) = save(LogKind.Workout) { logs.logWorkout(name, minutes) }
+    fun logWorkout(log: WorkoutLog) = save(LogKind.Workout) { logs.logWorkout(log) }
 
     fun undo(event: LoggedEvent) = viewModelScope.launch { logs.delete(event.kind, event.id) }
 
@@ -209,8 +212,8 @@ class HistoryViewModel(private val logs: LogRepository, settings: SettingsReposi
     fun logWeight(day: LocalDate, kg: Double, onLogged: (LoggedEvent) -> Unit) =
         save(day, LogKind.Weight, onLogged) { logs.logWeight(kg, day) }
 
-    fun logWorkout(day: LocalDate, name: String, minutes: Int?, onLogged: (LoggedEvent) -> Unit) =
-        save(day, LogKind.Workout, onLogged) { logs.logWorkout(name, minutes, day = day) }
+    fun logWorkout(day: LocalDate, log: WorkoutLog, onLogged: (LoggedEvent) -> Unit) =
+        save(day, LogKind.Workout, onLogged) { logs.logWorkout(log, day = day) }
 
     private fun save(day: LocalDate, kind: LogKind, onLogged: (LoggedEvent) -> Unit, insert: suspend () -> Long) =
         viewModelScope.launch {
@@ -259,15 +262,19 @@ class HistoryViewModel(private val logs: LogRepository, settings: SettingsReposi
             )
         }
 
-    fun updateWorkout(original: WorkoutEntry, name: String, minutes: Int?, at: LocalDateTime? = null) =
+    fun updateWorkout(original: WorkoutEntry, log: WorkoutLog, at: LocalDateTime? = null) =
         viewModelScope.launch {
             logs.update(
                 LogEntry.Workout(
                     original.copy(
                         day = at?.toLocalDate() ?: original.day,
                         loggedAt = at?.toInstantInSystemZone() ?: original.loggedAt,
-                        name = name.trim(),
-                        durationMinutes = minutes,
+                        name = log.name.trim(),
+                        durationMinutes = log.minutes,
+                        exerciseId = log.exerciseId,
+                        sets = log.sets,
+                        reps = log.reps,
+                        loadKg = log.loadKg,
                     ),
                 ),
             )
@@ -277,6 +284,29 @@ class HistoryViewModel(private val logs: LogRepository, settings: SettingsReposi
         const val DAYS = 90
         val Factory = viewModelFactory {
             initializer { HistoryViewModel(container.logRepository, container.settingsRepository) }
+        }
+    }
+}
+
+data class WeightHistoryUiState(
+    val today: LocalDate,
+    /** One per day, oldest first: the chart. */
+    val points: List<WeightPoint>,
+    /** Every weigh-in, newest first: the list (tap to edit). */
+    val entriesNewestFirst: List<WeightEntry>,
+    val units: UnitPreferences,
+)
+
+/** Weight history: every weigh-in ever, for the time-scaled chart and the full list. */
+class WeightHistoryViewModel(logs: LogRepository, settings: SettingsRepository) : ViewModel() {
+    val state: StateFlow<WeightHistoryUiState?> =
+        combine(currentDateFlow(), logs.observeAllWeights(), settings.settings) { today, all, s ->
+            WeightHistoryUiState(today, weightPoints(all), all.sortedByDescending { it.loggedAt }, s.units)
+        }.stateIn(viewModelScope, WhileVisible, null)
+
+    companion object {
+        val Factory = viewModelFactory {
+            initializer { WeightHistoryViewModel(container.logRepository, container.settingsRepository) }
         }
     }
 }

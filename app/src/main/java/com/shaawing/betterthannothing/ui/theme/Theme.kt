@@ -24,7 +24,7 @@ enum class AppTheme(val label: String, val tagline: String, val colors: DinerCol
     ;
 
     companion object {
-        val Default = Diner
+        val Default = LateNight // dark by default (the user's call, 16 Dec 2026)
         fun fromName(name: String?): AppTheme? = entries.firstOrNull { it.name == name }
     }
 }

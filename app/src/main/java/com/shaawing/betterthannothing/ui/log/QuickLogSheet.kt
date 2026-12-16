@@ -2,6 +2,8 @@ package com.shaawing.betterthannothing.ui.log
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.rotate
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
@@ -9,6 +11,18 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import com.shaawing.betterthannothing.data.RecentWorkout
 import com.shaawing.betterthannothing.data.Usuals
+import com.shaawing.betterthannothing.data.WorkoutLog
+import com.shaawing.betterthannothing.data.Exercise
+import com.shaawing.betterthannothing.data.ExerciseCategory
+import com.shaawing.betterthannothing.data.ExerciseKind
+import com.shaawing.betterthannothing.data.WorkoutCatalog
+import com.shaawing.betterthannothing.data.burnKj
+import com.shaawing.betterthannothing.data.estimatedMinutes
+import com.shaawing.betterthannothing.units.WeightUnit
+import com.shaawing.betterthannothing.units.formatApproxEnergy
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.draw.alpha
+import kotlin.math.roundToInt
 import com.shaawing.betterthannothing.data.asRecentMeal
 import com.shaawing.betterthannothing.data.asRecentWorkout
 import com.shaawing.betterthannothing.data.favouriteKey
@@ -94,7 +108,7 @@ import java.time.ZoneId
 class QuickLogActions(
     val logFood: (energyKj: Double?, rough: RoughSize?, meal: MealSlot, note: String?) -> Unit,
     val logWeight: (kg: Double) -> Unit,
-    val logWorkout: (name: String, minutes: Int?) -> Unit,
+    val logWorkout: (WorkoutLog) -> Unit,
 )
 
 /**
@@ -104,7 +118,7 @@ class QuickLogActions(
 class EditActions(
     val saveFood: (energyKj: Double?, rough: RoughSize?, meal: MealSlot, note: String?, at: LocalDateTime?) -> Unit,
     val saveWeight: (kg: Double, at: LocalDateTime?) -> Unit,
-    val saveWorkout: (name: String, minutes: Int?, at: LocalDateTime?) -> Unit,
+    val saveWorkout: (WorkoutLog, at: LocalDateTime?) -> Unit,
 )
 
 /** Starring and unstarring meals and workouts ("Your usuals" and History's edit sheet). */
@@ -113,7 +127,6 @@ class FavouriteActions(
     val setWorkout: (workout: RecentWorkout, starred: Boolean) -> Unit,
 )
 
-private val DefaultWorkoutIdeas = listOf("Walk", "Run", "Gym", "Push day", "Pull day", "Legs")
 private val DurationChoices = listOf(15, 30, 45, 60, 90)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -205,8 +218,10 @@ fun QuickLogSheet(
                         done { if (editActions != null && editing != null) editActions.saveWeight(kg, newAt) else actions.logWeight(kg) }
                     }
                 }
-                LogKind.Workout -> WorkoutContent(usuals, favourites, (editing as? LogEntry.Workout)?.entry, header) { name, minutes ->
-                    done { if (editActions != null && editing != null) editActions.saveWorkout(name, minutes, newAt) else actions.logWorkout(name, minutes) }
+                LogKind.Workout -> WorkoutContent(units, lastWeightKg, usuals, favourites, (editing as? LogEntry.Workout)?.entry, header) { log ->
+                    done {
+                        if (editActions != null && editing != null) editActions.saveWorkout(log, newAt) else actions.logWorkout(log)
+                    }
                 }
             }
             if (editing != null && onDelete != null) {
@@ -497,33 +512,64 @@ private fun RoundStepButton(symbol: String, description: String, onClick: () -> 
 
 // ---------------------------------------------------------------- Workout
 
+private const val DEFAULT_HOLD_SECONDS = 30
+private const val MAX_LOAD_KG = 500.0
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WorkoutContent(
+    units: UnitPreferences,
+    lastWeightKg: Double?,
     usuals: Usuals,
     favourites: FavouriteActions?,
     initial: WorkoutEntry?,
     header: @Composable () -> Unit,
-    onLog: (name: String, minutes: Int?) -> Unit,
+    onLog: (WorkoutLog) -> Unit,
 ) {
     val c = Diner.colors
     val t = Diner.type
     val isEdit = initial != null
+    val initialExercise = WorkoutCatalog.byId(initial?.exerciseId)
     var name by rememberSaveable { mutableStateOf(initial?.name ?: "") }
+    var exerciseId by rememberSaveable { mutableStateOf(initialExercise?.id) }
+    var category by rememberSaveable { mutableStateOf((initialExercise?.category ?: ExerciseCategory.MACHINES).name) }
+    var sets by rememberSaveable { mutableStateOf(initial?.sets ?: initialExercise?.defaultSets ?: 3) }
+    var reps by rememberSaveable { mutableStateOf(initial?.reps ?: initialExercise?.defaultReps ?: 10) }
+    // 0 = bodyweight / no weight.
+    var loadKg by rememberSaveable { mutableStateOf(initial?.loadKg ?: initialExercise?.defaultLoadKg ?: 0.0) }
     var minutes by rememberSaveable { mutableStateOf(initial?.durationMinutes) }
     val haptics = LocalHapticFeedback.current
-    // Keep an odd duration (e.g. 40, from editing or a past workout) choosable.
-    val durations = (DurationChoices + listOfNotNull(initial?.durationMinutes, minutes)).distinct().sorted()
-    // Starter ideas, minus any already in the Recent list.
-    val ideas = remember(usuals.recentWorkouts) {
-        DefaultWorkoutIdeas.filterNot { idea -> usuals.recentWorkouts.any { it.key == favouriteKey(idea) } }
+    val exercise = WorkoutCatalog.byId(exerciseId)
+    val weightUnit = units.weight
+
+    fun select(e: Exercise) {
+        exerciseId = e.id
+        category = e.category.name
+        name = e.name
+        sets = e.defaultSets ?: 3
+        reps = e.defaultReps ?: if (e.kind == ExerciseKind.HOLD) DEFAULT_HOLD_SECONDS else 10
+        loadKg = e.defaultLoadKg ?: 0.0
+        minutes = if (e.kind == ExerciseKind.TIMED) e.defaultMinutes else null
+    }
+
+    // Keep odd durations (a past 40, golf's 240) choosable.
+    val durations = (DurationChoices + listOfNotNull(initial?.durationMinutes, minutes, exercise?.defaultMinutes)).distinct().sorted()
+
+    fun buildLog(): WorkoutLog {
+        val n = name.trim().ifEmpty { "Workout" }
+        return when (exercise?.kind) {
+            ExerciseKind.SETS_REPS -> WorkoutLog(n, null, exercise.id, sets, reps, loadKg.takeIf { exercise.usesLoad && it > 0.0 })
+            ExerciseKind.HOLD -> WorkoutLog(n, null, exercise.id, sets, reps, loadKg.takeIf { exercise.usesLoad && it > 0.0 })
+            ExerciseKind.TIMED -> WorkoutLog(n, minutes, exercise.id)
+            null -> WorkoutLog(n, minutes)
+        }
     }
 
     Text(if (isEdit) "Edit workout" else "Log workout", style = t.sectionTitle.copy(fontSize = 24.sp, lineHeight = 30.sp), color = c.ink)
     header()
 
     if (!isEdit) {
-        // A past workout fills in the form, so it can be tweaked before logging.
+        // A past workout fills in the whole form, so it can be tweaked before logging.
         UsualsSection(
             kind = LogKind.Workout,
             recent = usuals.recentWorkouts,
@@ -532,53 +578,286 @@ private fun WorkoutContent(
             emptyRecent = "Workouts you log show up here.",
             emptyFavourites = "Nothing starred yet. Tap ☆ on a recent workout to keep it here.",
             title = { it.name },
-            detail = { w -> w.durationMinutes?.let { "$it min" } },
+            detail = { w -> workoutDetail(WorkoutCatalog.byId(w.exerciseId), w.sets, w.reps, w.loadKg, w.durationMinutes, weightUnit) },
             pickLabel = "Fill in",
             isFavourite = usuals::isFavourite,
-            isSelected = { it.key == favouriteKey(name) && it.durationMinutes == minutes },
+            isSelected = { it.key == favouriteKey(name) && it.exerciseId == exerciseId },
             onPick = { w ->
+                val e = WorkoutCatalog.byId(w.exerciseId)
                 name = w.name
-                minutes = w.durationMinutes
+                if (e != null) {
+                    exerciseId = e.id
+                    category = e.category.name
+                    sets = w.sets ?: e.defaultSets ?: 3
+                    reps = w.reps ?: e.defaultReps ?: if (e.kind == ExerciseKind.HOLD) DEFAULT_HOLD_SECONDS else 10
+                    loadKg = w.loadKg ?: 0.0
+                    minutes = w.durationMinutes ?: if (e.kind == ExerciseKind.TIMED) e.defaultMinutes else null
+                } else {
+                    exerciseId = null
+                    minutes = w.durationMinutes
+                }
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             },
             onStar = favourites?.setWorkout,
         )
     }
 
+    // Once an exercise is picked, the list folds away so the sets/reps controls are right there.
+    var showList by rememberSaveable { mutableStateOf(exerciseId == null) }
+    DinerLabel("Pick an exercise")
+    if (showList || exercise == null) {
+        // Starring from the list saves your latest numbers for it if it's recent, else its defaults.
+        fun asWorkout(e: Exercise) = usuals.recentWorkouts.firstOrNull { it.exerciseId == e.id }
+            ?: RecentWorkout(e.name, e.defaultMinutes.takeIf { e.kind == ExerciseKind.TIMED }, e.id, e.defaultSets, e.defaultReps, e.defaultLoadKg)
+        ExercisePicker(
+            selectedId = exerciseId,
+            initiallyOpen = exercise?.category,
+            weightUnit = weightUnit,
+            onPick = { e -> select(e); showList = false },
+            isFavourite = { e -> usuals.isFavourite(asWorkout(e)) },
+            onStar = favourites?.let { f -> { e, on -> f.setWorkout(asWorkout(e), on) } },
+        )
+    } else {
+        ListCard {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .clickable(onClickLabel = "Change exercise") { showList = true }
+                    .padding(start = 16.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(exercise.name, style = t.bodyStrong, color = c.ink)
+                    Text(exercise.category.label, style = t.caption, color = c.textMuted)
+                }
+                Text("Change", style = t.bodyStrong, color = c.ketchupStrong, modifier = Modifier.padding(horizontal = 8.dp))
+            }
+        }
+    }
+    exercise?.note?.let { Text(it, style = t.caption, color = c.textMuted, modifier = Modifier.padding(start = 4.dp)) }
+
     DinerTextField(
         value = name,
-        onValueChange = { name = it },
+        onValueChange = { new ->
+            name = new
+            // Renaming turns it into a custom workout.
+            if (exercise != null && new.trim() != exercise.name) {
+                exerciseId = null
+                minutes = null
+            }
+        },
         label = "Workout name",
-        placeholder = "What did you do?",
+        placeholder = "Or type your own",
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
         modifier = Modifier.fillMaxWidth(),
     )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ideas.forEach { idea ->
-            DinerChip(idea, selected = name.equals(idea, ignoreCase = true), onClick = { name = idea })
+
+    when (exercise?.kind) {
+        ExerciseKind.SETS_REPS, ExerciseKind.HOLD -> {
+            val hold = exercise.kind == ExerciseKind.HOLD
+            DinerStepper("Sets", "$sets", "Fewer sets", "More sets", { sets-- }, { sets++ }, minusEnabled = sets > 1, plusEnabled = sets < 10)
+            if (hold) {
+                DinerStepper("Seconds", "$reps s", "Fewer seconds", "More seconds", { reps -= 5 }, { reps += 5 }, minusEnabled = reps > 5, plusEnabled = reps < 600)
+            } else {
+                DinerStepper("Reps", "$reps", "Fewer reps", "More reps", { reps-- }, { reps++ }, minusEnabled = reps > 1, plusEnabled = reps < 100)
+            }
+            if (exercise.usesLoad) {
+                val step = if (weightUnit == WeightUnit.KG) 2.5 else 5.0
+                fun nudgeLoad(direction: Int) {
+                    val shown = Math.round(weightUnit.fromKg(loadKg) / step) * step
+                    val next = (shown + direction * step).coerceAtLeast(0.0)
+                    loadKg = weightUnit.toKg(next).coerceAtMost(MAX_LOAD_KG)
+                }
+                DinerStepper(
+                    "Weight", if (loadKg <= 0.0) "Bodyweight" else formatLoad(loadKg, weightUnit),
+                    "Less weight", "More weight", { nudgeLoad(-1) }, { nudgeLoad(+1) },
+                    minusEnabled = loadKg > 0.0, plusEnabled = loadKg < MAX_LOAD_KG,
+                )
+            }
+        }
+        else -> {
+            DinerLabel("How long? · optional")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                durations.forEach { m ->
+                    DinerChip(
+                        "$m",
+                        selected = minutes == m,
+                        onClick = { minutes = if (minutes == m) null else m },
+                        modifier = Modifier.weight(1f),
+                        horizontalPadding = 4.dp,
+                    )
+                }
+            }
+            Text("minutes", style = t.caption, color = c.textMuted, modifier = Modifier.padding(start = 4.dp))
         }
     }
 
-    DinerLabel("How long? · optional")
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        durations.forEach { m ->
-            DinerChip(
-                "$m",
-                selected = minutes == m,
-                onClick = { minutes = if (minutes == m) null else m },
-                modifier = Modifier.weight(1f),
-            )
-        }
+    // Only once there's something to estimate (not for a blank form).
+    if (lastWeightKg != null && (exercise != null || name.isNotBlank())) {
+        val log = buildLog()
+        val burn = "About ${formatApproxEnergy(log.burnKj(lastWeightKg), units.energy)} ${units.energy.symbol}"
+        val time = if (exercise != null && exercise.kind != ExerciseKind.TIMED) {
+            " · ~${exercise.estimatedMinutes(sets, reps, null).roundToInt()} min"
+        } else ""
+        Text(burn + time, style = t.bodySmall, color = c.textBodyMuted, modifier = Modifier.padding(start = 4.dp))
     }
-    Text("minutes", style = t.caption, color = c.textMuted, modifier = Modifier.padding(start = 4.dp))
 
     DinerButton(
         if (isEdit) "Save" else "Log it",
-        onClick = { onLog(name.trim().ifEmpty { "Workout" }, minutes) },
+        onClick = { onLog(buildLog()) },
         container = c.mint,
         contentColor = c.onAccent,
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+/** The outlined, rounded list container used by the usuals and the exercise picker. */
+@Composable
+private fun ListCard(content: @Composable ColumnScope.() -> Unit) {
+    val c = Diner.colors
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(c.surface)
+            .border(DinerDimens.outline, c.ink, RoundedCornerShape(20.dp)),
+        content = content,
+    )
+}
+
+@Composable
+private fun ListDivider() = Box(Modifier.fillMaxWidth().height(1.dp).background(Diner.colors.track))
+
+/**
+ * Expandable categories ("Gym machines · 20 ›"); one open at a time. Inside, exercises sit
+ * one per line under small group headings (Legs, Chest… / Golf, Racquet…), each with its
+ * default ("3 × 10 · 40 kg", "255 min") so the list is easy to scan.
+ */
+@Composable
+private fun ExercisePicker(
+    selectedId: String?,
+    initiallyOpen: ExerciseCategory?,
+    weightUnit: WeightUnit,
+    onPick: (Exercise) -> Unit,
+    isFavourite: (Exercise) -> Boolean,
+    /** Null hides the stars. */
+    onStar: ((Exercise, Boolean) -> Unit)?,
+) {
+    val c = Diner.colors
+    val t = Diner.type
+    var open by rememberSaveable { mutableStateOf(initiallyOpen?.name) }
+    ListCard {
+        ExerciseCategory.entries.forEachIndexed { index, category ->
+            if (index > 0) ListDivider()
+            val expanded = open == category.name
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .background(if (expanded) c.surfaceAlt else Color.Transparent)
+                    .clickable(onClickLabel = if (expanded) "Close" else "Open") { open = if (expanded) null else category.name }
+                    .padding(start = 16.dp, end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(category.label, style = t.bodyStrong, color = c.ink, modifier = Modifier.weight(1f))
+                Text("${WorkoutCatalog.inCategory(category).size}", style = t.caption, color = c.textMuted)
+                Text(
+                    "›",
+                    style = t.sectionTitle.copy(fontSize = 22.sp),
+                    color = c.ink,
+                    modifier = Modifier.padding(start = 10.dp).rotate(if (expanded) 90f else 0f),
+                )
+            }
+            if (expanded) {
+                WorkoutCatalog.grouped(category).forEach { (group, exercises) ->
+                    DinerLabel(group, modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 2.dp))
+                    exercises.forEach { e ->
+                        val selected = e.id == selectedId
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .background(if (selected) c.mustard else Color.Transparent),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clickable(onClickLabel = "Pick") { onPick(e) }
+                                    .padding(start = 16.dp, end = if (onStar == null) 16.dp else 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    e.name,
+                                    style = t.body,
+                                    color = if (selected) c.onAccent else c.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                workoutDetail(e, e.defaultSets, e.defaultReps, e.defaultLoadKg, e.defaultMinutes, weightUnit)?.let {
+                                    Text(it, style = t.caption, color = if (selected) c.onAccent else c.textMuted, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+                                }
+                            }
+                            if (onStar != null) {
+                                val starred = isFavourite(e)
+                                StarButton(starred, e.name, onDark = selected) { onStar(e, !starred) }
+                            }
+                        }
+                    }
+                }
+                Box(Modifier.height(8.dp))
+            }
+        }
+    }
+}
+
+/** A full-width "Label  (−) value (+)" row with 48dp round buttons. */
+@Composable
+private fun DinerStepper(
+    label: String,
+    valueText: String,
+    minusDescription: String,
+    plusDescription: String,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit,
+    minusEnabled: Boolean = true,
+    plusEnabled: Boolean = true,
+) {
+    val c = Diner.colors
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = Diner.type.bodyStrong, color = c.ink, modifier = Modifier.weight(1f))
+        CircleStep("−", minusDescription, minusEnabled, onMinus)
+        Text(
+            valueText,
+            style = Diner.type.bodyStrong,
+            color = c.ink,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            modifier = Modifier.width(92.dp).padding(horizontal = 4.dp),
+        )
+        CircleStep("+", plusDescription, plusEnabled, onPlus)
+    }
+}
+
+@Composable
+private fun CircleStep(symbol: String, description: String, enabled: Boolean, onClick: () -> Unit) {
+    val c = Diner.colors
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier
+            .size(48.dp)
+            .alpha(if (enabled) 1f else 0.4f)
+            .clip(CircleShape)
+            .background(c.surface)
+            .border(DinerDimens.outline, c.ink, CircleShape)
+            .semantics { contentDescription = description },
+    ) {
+        Text(symbol, style = Diner.type.sectionTitle.copy(fontSize = 24.sp), color = c.ink)
+    }
 }
 
 // ---------------------------------------------------------------- Your usuals (recent + favourites)

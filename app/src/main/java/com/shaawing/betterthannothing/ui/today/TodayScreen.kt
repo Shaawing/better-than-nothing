@@ -39,6 +39,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -73,6 +75,9 @@ import com.shaawing.betterthannothing.units.formatApproxEnergy
 import com.shaawing.betterthannothing.units.formatWeight
 import com.shaawing.betterthannothing.units.formatWeightDelta
 
+/** What a tap on Today can open. */
+enum class TodayTarget { Food, Weight, Workout, Trophies }
+
 @Composable
 fun TodayScreen(
     summary: TodaySummary,
@@ -80,8 +85,8 @@ fun TodayScreen(
     onLog: (LogKind) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
-    /** Tapping a summary card jumps to History, to fix a misclick. */
-    onOpenHistory: () -> Unit = {},
+    /** Tapping a summary card or the badge opens what it's about (food, weight, workouts, trophies). */
+    onOpen: (TodayTarget) -> Unit = {},
     /** Increments on every successful log; drives the badge wiggle. */
     logPulse: Int = 0,
     /** Shown once: offer to set up "About you" for a personal energy target. */
@@ -138,17 +143,33 @@ fun TodayScreen(
                     TodayBadge(
                         kinds = summary.loggedKinds,
                         streak = summary.streak,
-                        modifier = Modifier.graphicsLayer { rotationZ = wiggle.value },
+                        modifier = Modifier
+                            .graphicsLayer { rotationZ = wiggle.value }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null, // the ticket's own shape; a square ripple looks wrong
+                                onClickLabel = "See the trophy shelf",
+                            ) { onOpen(TodayTarget.Trophies) },
                     )
                 }
             } else {
-                StreakBadge(streak = summary.streak, atRisk = true, modifier = Modifier.padding(top = 2.dp))
+                StreakBadge(
+                    streak = summary.streak,
+                    atRisk = true,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClickLabel = "See the trophy shelf",
+                        ) { onOpen(TodayTarget.Trophies) },
+                )
             }
         }
 
         // Before the first log, the empty energy plate is swapped for something funnier.
         Crossfade(targetState = summary.anythingLogged, animationSpec = tween(250), label = "energyCard") { logged ->
-            if (logged) EnergyCard(summary, units, onOpenHistory) else NothingYetCard(summary)
+            if (logged) EnergyCard(summary, units, onClick = { onOpen(TodayTarget.Food) }) else NothingYetCard(summary)
         }
 
         Row(
@@ -165,8 +186,8 @@ fun TodayScreen(
                 radius = DinerDimens.smallCardRadius,
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
-                onClick = onOpenHistory,
-                onClickLabel = "Edit entries",
+                onClick = { onOpen(TodayTarget.Weight) },
+                onClickLabel = "See progress",
             ) {
                 DinerLabel("Weight")
                 val weight = summary.weightKg
@@ -198,8 +219,8 @@ fun TodayScreen(
                 radius = DinerDimens.smallCardRadius,
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
-                onClick = onOpenHistory,
-                onClickLabel = "Edit entries",
+                onClick = { onOpen(TodayTarget.Workout) },
+                onClickLabel = "See today's workouts",
             ) {
                 DinerLabel("Workout")
                 val workout = summary.workout
@@ -236,14 +257,15 @@ fun TodayScreen(
     }
 }
 
+/** Today's energy plate and per-meal totals. Also heads the "Today's food" page (no [onClick] there). */
 @Composable
-private fun EnergyCard(summary: TodaySummary, units: UnitPreferences, onOpenHistory: () -> Unit) {
+internal fun EnergyCard(summary: TodaySummary, units: UnitPreferences, onClick: (() -> Unit)? = null) {
     val c = Diner.colors
     val t = Diner.type
     val unit = units.energy
     val consumed = summary.consumedKj
     val remaining = summary.targetKj - consumed
-    DinerCard(Modifier.fillMaxWidth(), onClick = onOpenHistory, onClickLabel = "Edit today's food") {
+    DinerCard(Modifier.fillMaxWidth(), onClick = onClick, onClickLabel = onClick?.let { "See today's food" }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             EnergyPlate(
                 consumed = formatEnergy(consumed, unit),

@@ -38,9 +38,18 @@ data class RecentMeal(
     val key get() = favouriteKey(note)
 }
 
-/** A previously logged workout: tapping it fills in the name and duration. */
-data class RecentWorkout(val name: String, val durationMinutes: Int?) {
+/** A previously logged workout: tapping it fills in the form (name, duration, exercise details). */
+data class RecentWorkout(
+    val name: String,
+    val durationMinutes: Int?,
+    val exerciseId: String? = null,
+    val sets: Int? = null,
+    val reps: Int? = null,
+    val loadKg: Double? = null,
+) {
     val key get() = favouriteKey(name)
+
+    fun toLog() = WorkoutLog(name, durationMinutes, exerciseId, sets, reps, loadKg)
 }
 
 /**
@@ -69,12 +78,13 @@ fun RecentMeal.toFavourite(at: Instant) = Favourite(
 
 fun RecentWorkout.toFavourite(at: Instant) = Favourite(
     kind = LogKind.Workout, key = key, name = name.trim(), durationMinutes = durationMinutes, starredAt = at,
+    exerciseId = exerciseId, sets = sets, reps = reps, loadKg = loadKg,
 )
 
 /** Null if a food favourite somehow has no energy (food is never logged without it). */
 fun Favourite.toMeal(): RecentMeal? = energyKj?.let { RecentMeal(name, it, isEstimate, roughSize) }
 
-fun Favourite.toWorkout() = RecentWorkout(name, durationMinutes)
+fun Favourite.toWorkout() = RecentWorkout(name, durationMinutes, exerciseId, sets, reps, loadKg)
 
 /** A History entry as something that can be starred: named meals and any workout. */
 fun FoodEntry.asRecentMeal(): RecentMeal? {
@@ -84,7 +94,7 @@ fun FoodEntry.asRecentMeal(): RecentMeal? {
 }
 
 fun WorkoutEntry.asRecentWorkout(): RecentWorkout? =
-    name.trim().takeIf { it.isNotEmpty() }?.let { RecentWorkout(it, durationMinutes) }
+    name.trim().takeIf { it.isNotEmpty() }?.let { RecentWorkout(it, durationMinutes, exerciseId, sets, reps, loadKg) }
 
 const val TIME_STEP_MINUTES = 15
 

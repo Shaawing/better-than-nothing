@@ -43,11 +43,28 @@ fun metFor(name: String): Double {
     return MetsByKeyword.firstOrNull { (keys, _) -> words.any { w -> keys.any { w.startsWith(it) } } }?.second ?: DEFAULT_MET
 }
 
-/** Energy burned *above resting* (resting is already in maintenance), in kJ. */
-fun workoutBurnKj(name: String, minutes: Int?, weightKg: Double): Double {
-    val hours = (minutes ?: DEFAULT_WORKOUT_MINUTES) / 60.0
-    return (metFor(name) - 1.0) * weightKg * hours * KJ_PER_KCAL
+/**
+ * Energy burned *above resting* (resting is already in maintenance), in kJ. A catalogue
+ * exercise uses its Compendium MET and, for sets × reps, an estimated time; anything else is
+ * matched by name and counts [minutes] (30 if not given).
+ */
+fun workoutBurnKj(
+    name: String,
+    minutes: Int?,
+    weightKg: Double,
+    exerciseId: String? = null,
+    sets: Int? = null,
+    reps: Int? = null,
+): Double {
+    val exercise = WorkoutCatalog.byId(exerciseId)
+    val met = exercise?.met ?: metFor(name)
+    val mins = exercise?.estimatedMinutes(sets, reps, minutes) ?: (minutes ?: DEFAULT_WORKOUT_MINUTES).toDouble()
+    return (met - 1.0) * weightKg * (mins / 60.0) * KJ_PER_KCAL
 }
+
+fun WorkoutEntry.burnKj(weightKg: Double) = workoutBurnKj(name, durationMinutes, weightKg, exerciseId, sets, reps)
+
+fun WorkoutLog.burnKj(weightKg: Double) = workoutBurnKj(name, minutes, weightKg, exerciseId, sets, reps)
 
 data class WorkoutEnergy(
     /** Everything logged today burned (rough). */
@@ -61,7 +78,7 @@ data class WorkoutEnergy(
 /** Null when there are no workouts or no weigh-in to work from. */
 fun workoutEnergy(workouts: List<WorkoutEntry>, profile: Profile, weightKg: Double?, today: LocalDate): WorkoutEnergy? {
     if (workouts.isEmpty() || weightKg == null) return null
-    val burned = workouts.sumOf { workoutBurnKj(it.name, it.durationMinutes, weightKg) }
+    val burned = workouts.sumOf { it.burnKj(weightKg) }
     // Without a profile there's no activity level to compare against, so the target is left alone.
     val usual = estimateEnergy(profile, weightKg, today)?.usualExerciseKj
     val step = 50 * KJ_PER_KCAL

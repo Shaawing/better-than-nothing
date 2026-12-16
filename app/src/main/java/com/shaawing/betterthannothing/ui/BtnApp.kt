@@ -78,6 +78,11 @@ import com.shaawing.betterthannothing.ui.settings.CelebrationPreview
 import com.shaawing.betterthannothing.ui.settings.SettingsScreen
 import com.shaawing.betterthannothing.ui.theme.Diner
 import com.shaawing.betterthannothing.ui.today.TodayScreen
+import com.shaawing.betterthannothing.ui.progress.ProgressFocus
+import com.shaawing.betterthannothing.ui.progress.WeightHistoryScreen
+import com.shaawing.betterthannothing.ui.today.TodayFoodScreen
+import com.shaawing.betterthannothing.ui.today.TodayTarget
+import com.shaawing.betterthannothing.ui.today.TodayWorkoutsScreen
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -88,6 +93,12 @@ private enum class TopDestination(val route: String, val label: String, @Drawabl
 }
 
 private const val SETTINGS_ROUTE = "settings"
+private const val FOOD_ROUTE = "today/food"
+private const val WORKOUTS_ROUTE = "today/workouts"
+private const val WEIGHT_ROUTE = "progress/weight"
+
+/** Pages that sit on top of Today with a back arrow and no bottom bar. */
+private val PageRoutes = setOf(SETTINGS_ROUTE, FOOD_ROUTE, WORKOUTS_ROUTE, WEIGHT_ROUTE)
 
 /**
  * Root: applies the chosen colour theme. On first launch (no theme saved yet) it
@@ -100,7 +111,7 @@ fun BtnRoot(quickLogRequest: MutableStateFlow<LogKind?> = MutableStateFlow(null)
     val s = settings
     if (s == null) {
         // Settings load in a few ms; hold a plain background rather than flash the wrong theme.
-        Box(Modifier.fillMaxSize().background(DinerPalette.background))
+        Box(Modifier.fillMaxSize().background(AppTheme.Default.colors.background))
         return
     }
     val chosen = AppTheme.fromName(s.themeName)
@@ -124,7 +135,7 @@ fun BtnApp(quickLogRequest: MutableStateFlow<LogKind?> = MutableStateFlow(null))
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
-    SystemNavBarIcons(darkBehind = route != SETTINGS_ROUTE) // Settings hides the bottom bar
+    SystemNavBarIcons(darkBehind = route !in PageRoutes) // pages hide the bottom bar
 
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -141,13 +152,15 @@ fun BtnApp(quickLogRequest: MutableStateFlow<LogKind?> = MutableStateFlow(null))
     val quickLogPending by quickLogRequest.collectAsStateWithLifecycle()
     LaunchedEffect(quickLogPending, route) {
         if (quickLogPending == null || route == null || route == TopDestination.Today.route) return@LaunchedEffect
-        // Settings sits on top of Today, so just close it. (selectTab from Settings would save
-        // Settings into Today's saved state and then restore it straight back.)
-        if (route == SETTINGS_ROUTE) nav.popBackStack(TopDestination.Today.route, inclusive = false)
+        // Pages sit on top of Today, so just close them. (selectTab from a page would save it
+        // into Today's saved state and then restore it straight back.)
+        if (route in PageRoutes) nav.popBackStack(TopDestination.Today.route, inclusive = false)
         else selectTab(TopDestination.Today)
     }
 
     var celebration by remember { mutableStateOf<Celebration?>(null) }
+    /** Set when Today sends you to Progress: scroll to the weight chart or the trophy shelf. */
+    var progressFocus by remember { mutableStateOf<ProgressFocus?>(null) }
     var afterCelebration by remember { mutableStateOf<(() -> Unit)?>(null) }
     var logPulse by remember { mutableIntStateOf(0) }
 
@@ -188,6 +201,20 @@ fun BtnApp(quickLogRequest: MutableStateFlow<LogKind?> = MutableStateFlow(null))
         }
     }
 
+    fun deleteWithUndo(vm: HistoryViewModel, entry: LogEntry) {
+        vm.delete(entry)
+        snackbar.currentSnackbarData?.dismiss()
+        scope.launch {
+            val result = snackbar.showSnackbar("${entry.kind.label} entry deleted.", actionLabel = "Undo", duration = SnackbarDuration.Short)
+            if (result == SnackbarResult.ActionPerformed) vm.restore(entry)
+        }
+    }
+
+    fun saved() {
+        snackbar.currentSnackbarData?.dismiss()
+        scope.launch { snackbar.showSnackbar("Saved.", duration = SnackbarDuration.Short) }
+    }
+
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = Diner.colors.background,
@@ -203,7 +230,7 @@ fun BtnApp(quickLogRequest: MutableStateFlow<LogKind?> = MutableStateFlow(null))
                 }
             },
             bottomBar = {
-                if (route != SETTINGS_ROUTE) {
+                if (route !in PageRoutes) {
                     DinerBottomBar(currentRoute = route, onSelect = ::selectTab)
                 }
             },
@@ -234,7 +261,14 @@ fun BtnApp(quickLogRequest: MutableStateFlow<LogKind?> = MutableStateFlow(null))
                             units = s.units,
                             onLog = { kind -> openSheet = kind },
                             onOpenSettings = { nav.navigate(SETTINGS_ROUTE) { launchSingleTop = true } },
-                            onOpenHistory = { selectTab(TopDestination.History) },
+                            onOpen = { target ->
+                                when (target) {
+                                    TodayTarget.Food -> nav.navigate(FOOD_ROUTE) { launchSingleTop = true }
+                                    TodayTarget.Workout -> nav.navigate(WORKOUTS_ROUTE) { launchSingleTop = true }
+                                    TodayTarget.Weight -> { progressFocus = ProgressFocus.Weight; selectTab(TopDestination.Progress) }
+                                    TodayTarget.Trophies -> { progressFocus = ProgressFocus.Trophies; selectTab(TopDestination.Progress) }
+                                }
+                            },
                             logPulse = logPulse,
                             showProfileNudge = s.showProfileNudge,
                             onProfileNudge = { setUp ->
@@ -268,30 +302,17 @@ fun BtnApp(quickLogRequest: MutableStateFlow<LogKind?> = MutableStateFlow(null))
                     var editing by remember { mutableStateOf<LogEntry?>(null) }
                     var adding by remember { mutableStateOf<Pair<LocalDate, LogKind>?>(null) }
 
-                    fun deleteWithUndo(entry: LogEntry) {
-                        vm.delete(entry)
-                        snackbar.currentSnackbarData?.dismiss()
-                        scope.launch {
-                            val result = snackbar.showSnackbar("${entry.kind.label} entry deleted.", actionLabel = "Undo", duration = SnackbarDuration.Short)
-                            if (result == SnackbarResult.ActionPerformed) vm.restore(entry)
-                        }
-                    }
                     val historyFavourites = remember(vm) {
                         FavouriteActions(
                             setMeal = { m, on -> vm.setFavourite(m, on) },
                             setWorkout = { w, on -> vm.setFavourite(w, on) },
                         )
                     }
-                    fun saved() {
-                        snackbar.currentSnackbarData?.dismiss()
-                        scope.launch { snackbar.showSnackbar("Saved.", duration = SnackbarDuration.Short) }
-                    }
-
                     state?.let { s ->
                         HistoryScreen(
                             s,
                             onEdit = { editing = it },
-                            onDelete = ::deleteWithUndo,
+                            onDelete = { deleteWithUndo(vm, it) },
                             onAdd = { date, kind -> adding = date to kind },
                         )
                         adding?.let { (date, kind) ->
@@ -325,39 +346,91 @@ fun BtnApp(quickLogRequest: MutableStateFlow<LogKind?> = MutableStateFlow(null))
                                 actions = QuickLogActions(
                                     logFood = { kj, rough, meal, note -> vm.logFood(date, kj, rough, meal, note, loggedFor) },
                                     logWeight = { kg -> vm.logWeight(date, kg, loggedFor) },
-                                    logWorkout = { name, minutes -> vm.logWorkout(date, name, minutes, loggedFor) },
+                                    logWorkout = { log -> vm.logWorkout(date, log, loggedFor) },
                                 ),
                                 onDismiss = { adding = null },
                             )
                         }
                         editing?.let { entry ->
-                            QuickLogSheet(
-                                kind = entry.kind,
-                                units = s.units,
-                                lastWeightKg = null,
-                                usuals = s.usuals, // the list is hidden while editing; used for the ☆ toggle
-                                favourites = historyFavourites,
-                                editing = entry,
-                                actions = QuickLogActions(logFood = { _, _, _, _ -> }, logWeight = { }, logWorkout = { _, _ -> }),
-                                editActions = EditActions(
-                                    saveFood = { kj, rough, meal, note, at ->
-                                        (entry as? LogEntry.Food)?.let { vm.updateFood(it.entry, kj, rough, meal, note, at); saved() }
-                                    },
-                                    saveWeight = { kg, at -> (entry as? LogEntry.Weight)?.let { vm.updateWeight(it.entry, kg, at); saved() } },
-                                    saveWorkout = { name, minutes, at ->
-                                        (entry as? LogEntry.Workout)?.let { vm.updateWorkout(it.entry, name, minutes, at); saved() }
-                                    },
-                                ),
-                                onDelete = { deleteWithUndo(entry) },
-                                onDismiss = { editing = null },
-                            )
+                            EditEntrySheet(entry, s, vm, historyFavourites, onSaved = ::saved, onDelete = { deleteWithUndo(vm, it) }) { editing = null }
                         }
                     }
                 }
                 composable(TopDestination.Progress.route) {
                     val vm: ProgressViewModel = viewModel(factory = ProgressViewModel.Factory)
                     val state by vm.state.collectAsStateWithLifecycle()
-                    state?.let { s -> ProgressScreen(s.summary, s.units) }
+                    var openSheet by rememberSaveable { mutableStateOf<LogKind?>(null) }
+                    TodayLogSheetHost(openSheet, onClose = { openSheet = null }, onLogged = ::handleLoggedToday)
+                    state?.let { s ->
+                        ProgressScreen(
+                            s.summary,
+                            s.units,
+                            focus = progressFocus,
+                            onFocusHandled = { progressFocus = null },
+                            onLogWeight = { openSheet = LogKind.Weight },
+                            onOpenWeightHistory = { nav.navigate(WEIGHT_ROUTE) { launchSingleTop = true } },
+                        )
+                    }
+                }
+                // Every weigh-in ever, with a time-scaled chart. Edits go through History's edit sheet.
+                composable(WEIGHT_ROUTE) {
+                    val vm: WeightHistoryViewModel = viewModel(factory = WeightHistoryViewModel.Factory)
+                    val history: HistoryViewModel = viewModel(factory = HistoryViewModel.Factory)
+                    val state by vm.state.collectAsStateWithLifecycle()
+                    val historyState by history.state.collectAsStateWithLifecycle()
+                    var editing by remember { mutableStateOf<LogEntry?>(null) }
+                    var openSheet by rememberSaveable { mutableStateOf<LogKind?>(null) }
+                    val favourites = remember(history) {
+                        FavouriteActions(setMeal = { m, on -> history.setFavourite(m, on) }, setWorkout = { w, on -> history.setFavourite(w, on) })
+                    }
+                    TodayLogSheetHost(openSheet, onClose = { openSheet = null }, onLogged = ::handleLoggedToday)
+                    state?.let { s ->
+                        WeightHistoryScreen(
+                            s,
+                            onBack = { nav.popBackStack() },
+                            onLogWeight = { openSheet = LogKind.Weight },
+                            onEdit = { editing = LogEntry.Weight(it) },
+                        )
+                    }
+                    val hs = historyState
+                    if (hs != null) {
+                        editing?.let { entry ->
+                            EditEntrySheet(entry, hs, history, favourites, onSaved = ::saved, onDelete = { deleteWithUndo(history, it) }) { editing = null }
+                        }
+                    }
+                }
+                // "Today's food" and "Today's workouts": behind Today's cards, each with its own log button.
+                listOf(FOOD_ROUTE to LogKind.Food, WORKOUTS_ROUTE to LogKind.Workout).forEach { (pageRoute, kind) ->
+                    composable(pageRoute) {
+                        val vm: HistoryViewModel = viewModel(factory = HistoryViewModel.Factory)
+                        val state by vm.state.collectAsStateWithLifecycle()
+                        var editing by remember { mutableStateOf<LogEntry?>(null) }
+                        var openSheet by rememberSaveable { mutableStateOf<LogKind?>(null) }
+                        val favourites = remember(vm) {
+                            FavouriteActions(
+                                setMeal = { m, on -> vm.setFavourite(m, on) },
+                                setWorkout = { w, on -> vm.setFavourite(w, on) },
+                            )
+                        }
+                        TodayLogSheetHost(openSheet, onClose = { openSheet = null }, onLogged = ::handleLoggedToday)
+                        state?.let { s ->
+                            val today = s.days.firstOrNull { it.date == s.today }?.entries.orEmpty()
+                            if (kind == LogKind.Food) {
+                                TodayFoodScreen(
+                                    s.todaySummary, today.filterIsInstance<LogEntry.Food>(), s.units,
+                                    onBack = { nav.popBackStack() }, onLog = { openSheet = LogKind.Food }, onEdit = { editing = it },
+                                )
+                            } else {
+                                TodayWorkoutsScreen(
+                                    s.todaySummary, today.filterIsInstance<LogEntry.Workout>(), s.units,
+                                    onBack = { nav.popBackStack() }, onLog = { openSheet = LogKind.Workout }, onEdit = { editing = it },
+                                )
+                            }
+                            editing?.let { entry ->
+                                EditEntrySheet(entry, s, vm, favourites, onSaved = ::saved, onDelete = { deleteWithUndo(vm, it) }) { editing = null }
+                            }
+                        }
+                    }
                 }
                 composable(SETTINGS_ROUTE) {
                     val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory)
@@ -447,4 +520,64 @@ private fun DinerBottomBar(currentRoute: String?, onSelect: (TopDestination) -> 
             }
         }
     }
+}
+
+/**
+ * Lets any page log for today with Today's own rules: a TodayViewModel scoped to the page, whose
+ * saves celebrate (first log, upgrades) and offer Undo through [onLogged]. Keep it composed for
+ * the whole page, not just while the sheet is open, so the save's event is never missed.
+ */
+@Composable
+private fun TodayLogSheetHost(openSheet: LogKind?, onClose: () -> Unit, onLogged: (LoggedEvent, (LoggedEvent) -> Unit) -> Unit) {
+    val vm: TodayViewModel = viewModel(factory = TodayViewModel.Factory)
+    val state by vm.state.collectAsStateWithLifecycle()
+    LaunchedEffect(vm) { vm.events.collect { onLogged(it, vm::undo) } }
+    val s = state ?: return
+    openSheet?.let { kind ->
+        QuickLogSheet(
+            kind = kind,
+            units = s.units,
+            lastWeightKg = s.summary.weightKg,
+            usuals = s.usuals,
+            favourites = FavouriteActions(
+                setMeal = { m, on -> vm.setFavourite(m, on) },
+                setWorkout = { w, on -> vm.setFavourite(w, on) },
+            ),
+            actions = QuickLogActions(logFood = vm::logFood, logWeight = vm::logWeight, logWorkout = vm::logWorkout),
+            onDismiss = onClose,
+        )
+    }
+}
+
+/** Edit (or delete) a logged entry: History, Today's food and Today's workouts all use this. */
+@Composable
+private fun EditEntrySheet(
+    entry: LogEntry,
+    s: HistoryUiState,
+    vm: HistoryViewModel,
+    favourites: FavouriteActions,
+    onSaved: () -> Unit,
+    onDelete: (LogEntry) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    QuickLogSheet(
+        kind = entry.kind,
+        units = s.units,
+        lastWeightKg = s.todaySummary.weightKg,
+        usuals = s.usuals, // the list is hidden while editing; used for the ☆ toggle
+        favourites = favourites,
+        editing = entry,
+        actions = QuickLogActions(logFood = { _, _, _, _ -> }, logWeight = { }, logWorkout = { }),
+        editActions = EditActions(
+            saveFood = { kj, rough, meal, note, at ->
+                (entry as? LogEntry.Food)?.let { vm.updateFood(it.entry, kj, rough, meal, note, at); onSaved() }
+            },
+            saveWeight = { kg, at -> (entry as? LogEntry.Weight)?.let { vm.updateWeight(it.entry, kg, at); onSaved() } },
+            saveWorkout = { log, at ->
+                (entry as? LogEntry.Workout)?.let { vm.updateWorkout(it.entry, log, at); onSaved() }
+            },
+        ),
+        onDelete = { onDelete(entry) },
+        onDismiss = onDismiss,
+    )
 }

@@ -76,6 +76,10 @@ interface LogDao {
     @Query("SELECT * FROM food_entries WHERE note IS NOT NULL AND TRIM(note) != '' ORDER BY loggedAt DESC LIMIT :limit")
     fun recentFoodWithNotes(limit: Int): Flow<List<FoodEntry>>
 
+    /** Every weigh-in ever, oldest first (the weight history page). */
+    @Query("SELECT * FROM weight_entries ORDER BY day, loggedAt")
+    fun allWeights(): Flow<List<WeightEntry>>
+
     /** Newest first, regardless of how long ago (the latest weigh-in may be weeks old). */
     @Query("SELECT * FROM weight_entries WHERE day <= :upTo ORDER BY day DESC, loggedAt DESC LIMIT :limit")
     fun recentWeights(upTo: LocalDate, limit: Int): Flow<List<WeightEntry>>
@@ -103,9 +107,21 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
     }
 }
 
+/** v3 → v4: workouts (and starred workouts) gain an exercise id and sets/reps/load. All nullable. */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        for (table in listOf("workout_entries", "favourites")) {
+            db.execSQL("ALTER TABLE `$table` ADD COLUMN `exerciseId` TEXT")
+            db.execSQL("ALTER TABLE `$table` ADD COLUMN `sets` INTEGER")
+            db.execSQL("ALTER TABLE `$table` ADD COLUMN `reps` INTEGER")
+            db.execSQL("ALTER TABLE `$table` ADD COLUMN `loadKg` REAL")
+        }
+    }
+}
+
 @Database(
     entities = [FoodEntry::class, WeightEntry::class, WorkoutEntry::class, Favourite::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -115,7 +131,7 @@ abstract class BtnDatabase : RoomDatabase() {
     companion object {
         fun create(context: Context): BtnDatabase =
             Room.databaseBuilder(context, BtnDatabase::class.java, "better-than-nothing.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

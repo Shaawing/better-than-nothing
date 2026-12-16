@@ -75,6 +75,12 @@ data class WorkoutEntry(
     val name: String,
     val durationMinutes: Int? = null,
     val note: String? = null,
+    /** v4: a `WorkoutCatalog` exercise id (stable, never renamed); null for free-typed workouts. */
+    val exerciseId: String? = null,
+    /** v4: strength details. [reps] is seconds for holds (e.g. plank). [loadKg] null = bodyweight. */
+    val sets: Int? = null,
+    val reps: Int? = null,
+    val loadKg: Double? = null,
 )
 
 /**
@@ -96,4 +102,9 @@ data class Favourite(
     /** Workout only. */
     val durationMinutes: Int? = null,
     val starredAt: Instant,
+    /** v4, workout only: as for [WorkoutEntry]. */
+    val exerciseId: String? = null,
+    val sets: Int? = null,
+    val reps: Int? = null,
+    val loadKg: Double? = null,
 )

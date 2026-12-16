@@ -59,7 +59,9 @@ import com.shaawing.betterthannothing.ui.components.TrophyStyle
 import com.shaawing.betterthannothing.ui.theme.Diner
 import com.shaawing.betterthannothing.ui.theme.DinerDimens
 import com.shaawing.betterthannothing.units.UnitPreferences
-import com.shaawing.betterthannothing.data.workoutBurnKj
+import com.shaawing.betterthannothing.data.WorkoutCatalog
+import com.shaawing.betterthannothing.data.burnKj
+import com.shaawing.betterthannothing.ui.log.workoutDetail
 import com.shaawing.betterthannothing.units.formatEnergy
 import com.shaawing.betterthannothing.units.formatRoughEnergy
 import com.shaawing.betterthannothing.units.formatApproxEnergy
@@ -296,9 +298,10 @@ private fun describe(entry: LogEntry, units: UnitPreferences, weightKg: Double?)
     is LogEntry.Weight -> "Weigh-in" to "${formatWeight(entry.entry.weightKg, units.weight)} ${units.weight.symbol}"
     is LogEntry.Workout -> {
         val w = entry.entry
+        val ex = WorkoutCatalog.byId(w.exerciseId)
         val parts = listOfNotNull(
-            w.durationMinutes?.let { "$it min" } ?: "No time logged",
-            weightKg?.let { "~${formatApproxEnergy(workoutBurnKj(w.name, w.durationMinutes, it), units.energy)} ${units.energy.symbol}" },
+            workoutDetail(ex, w.sets, w.reps, w.loadKg, w.durationMinutes, units.weight) ?: "No time logged",
+            weightKg?.let { "~${formatApproxEnergy(w.burnKj(it), units.energy)} ${units.energy.symbol}" },
         )
         w.name to parts.joinToString(" · ")
     }

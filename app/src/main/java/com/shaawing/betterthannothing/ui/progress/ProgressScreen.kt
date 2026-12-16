@@ -21,6 +21,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import com.shaawing.betterthannothing.ui.components.DinerButton
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -46,16 +56,39 @@ import com.shaawing.betterthannothing.units.formatShortDate
 import com.shaawing.betterthannothing.units.formatWeight
 import com.shaawing.betterthannothing.units.formatWeightDelta
 
+/** Where Progress should scroll to when opened from Today. */
+enum class ProgressFocus { Weight, Trophies }
+
 @Composable
-fun ProgressScreen(summary: ProgressSummary, units: UnitPreferences, modifier: Modifier = Modifier) {
+fun ProgressScreen(
+    summary: ProgressSummary,
+    units: UnitPreferences,
+    modifier: Modifier = Modifier,
+    /** Arrived from Today: scroll to the weight chart or the trophy shelf, then [onFocusHandled]. */
+    focus: ProgressFocus? = null,
+    onFocusHandled: () -> Unit = {},
+    onLogWeight: () -> Unit = {},
+    onOpenWeightHistory: () -> Unit = {},
+) {
     val c = Diner.colors
     val t = Diner.type
     val weightUnit = units.weight
     val chartValues = remember(summary.weights, weightUnit) { summary.weights.map { weightUnit.fromKg(it.weightKg) } }
+    val scroll = rememberScrollState()
+    var shelfY by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(focus) {
+        when (focus) {
+            ProgressFocus.Weight -> scroll.animateScrollTo(0)
+            // Wait for the shelf to be laid out (first visit), then bring it to the top.
+            ProgressFocus.Trophies -> withTimeoutOrNull(1_000) { snapshotFlow { shelfY }.first { it >= 0 } }?.let { scroll.animateScrollTo(it) }
+            null -> return@LaunchedEffect
+        }
+        onFocusHandled()
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scroll)
             .padding(horizontal = DinerDimens.screenPadding)
             .padding(top = 24.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(DinerDimens.sectionGap),
@@ -65,8 +98,16 @@ fun ProgressScreen(summary: ProgressSummary, units: UnitPreferences, modifier: M
             Text("Progress", style = t.screenTitle, color = c.ink)
         }
 
-        DinerCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp)) {
-            Text("Weigh Better Than Nothing", style = t.cardTitle, color = c.ink)
+        DinerCard(
+            Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+            onClick = onOpenWeightHistory,
+            onClickLabel = "See all weigh-ins",
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Weigh Better Than Nothing", style = t.cardTitle, color = c.ink, modifier = Modifier.weight(1f))
+                Text("All time ›", style = t.captionStrong, color = c.ketchupStrong)
+            }
             Spacer(Modifier.height(8.dp))
             if (summary.weights.isNotEmpty()) {
                 val first = summary.weights.first()
@@ -101,10 +142,14 @@ fun ProgressScreen(summary: ProgressSummary, units: UnitPreferences, modifier: M
             } else {
                 Text("No weigh-ins yet. One is better than nothing.", style = t.bodySmall, color = c.textBodyMuted)
             }
+            Spacer(Modifier.height(14.dp))
+            DinerButton("Log weight", onClick = onLogWeight, container = c.mustard, contentColor = c.onAccent, modifier = Modifier.fillMaxWidth())
         }
 
         DinerCard(
-            Modifier.fillMaxWidth(),
+            Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { shelfY = it.positionInParent().y.toInt() },
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

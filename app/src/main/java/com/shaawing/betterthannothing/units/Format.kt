@@ -55,6 +55,12 @@ fun formatWeightDelta(kg: Double, unit: WeightUnit): String {
 /** e.g. "Tuesday · 15 Dec" */
 fun formatDayHeader(date: LocalDate): String = date.format(dayHeaderFormat)
 
+/** "Tue 15 Dec" this year, "15 Dec 2025" before that (long lists that go back years). */
+fun formatDateMaybeYear(date: LocalDate, today: LocalDate): String =
+    if (date.year == today.year) date.format(historyDayFormat) else date.format(longDateFormat)
+
+private val longDateFormat = DateTimeFormatter.ofPattern("d MMM yyyy", AuLocale)
+
 /** e.g. "15 Dec" */
 fun formatShortDate(date: LocalDate): String = date.format(shortDateFormat)
 
